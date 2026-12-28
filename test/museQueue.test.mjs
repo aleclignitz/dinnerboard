@@ -5,6 +5,10 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 // Point the queue at a temp dir before importing the module under test.
+// GitHub Actions sets GITHUB_ACTIONS=true ambiently, and the queue provider
+// (correctly) refuses to run there - clear it for the happy-path test; the
+// CI-refusal test below sets it explicitly.
+delete process.env.GITHUB_ACTIONS;
 const dir = mkdtempSync(join(tmpdir(), "muse-queue-"));
 process.env.MUSE_QUEUE_DIR = dir;
 process.env.DINNERBOARD_LLM = "muse";
