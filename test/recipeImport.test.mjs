@@ -67,23 +67,26 @@ test("non-recipe page returns null", () => {
 
 import { buildBrowsePage, browseErrorPage } from "../tools/recipe-import/proxy-html.mjs";
 
-test("browse page: strips scripts/forms, rewrites links through the proxy, injects the clip bar", () => {
-  const sign = (u) => "https://fn.example/browse?u=" + encodeURIComponent(u);
+test("browse page: strips scripts/forms, turns links into board-navigated anchors, injects the clip bar", () => {
   const html = `<html><head><script src="https://x.example/app.js"></script><link rel="stylesheet" href="/s.css"></head>
 <body><form action="/login"><input type="password"></form>
 <a href="/recipes/soup" onclick="steal()">Soup</a>
+<a href="https://other.example/cake">Cake</a>
+<a href="#local">Jump</a>
 <img src="img/soup.jpg" srcset="img/soup@2x.jpg 2x">
 <script>track()</script><p>Boil water.</p></body></html>`;
-  const out = buildBrowsePage(html, "https://blog.example/post", sign);
+  const out = buildBrowsePage(html, "https://blog.example/post");
   assert.ok(!/<script src=/.test(out), "external script stripped");
   assert.ok(!/track\(\)/.test(out), "inline script stripped");
   assert.ok(!/<form/.test(out), "form wrapper stripped");
   assert.ok(!/onclick/.test(out), "event handlers stripped");
-  assert.ok(out.includes("https://fn.example/browse?u=" + encodeURIComponent("https://blog.example/recipes/soup")), "link rewritten through proxy");
-  assert.ok(out.includes("https://fn.example/browse?u=" + encodeURIComponent("https://blog.example/img/soup.jpg")), "image rewritten through proxy");
+  assert.ok(out.includes('data-dburl="https://blog.example/recipes/soup"'), "relative link becomes a board-navigated anchor");
+  assert.ok(out.includes('data-dburl="https://other.example/cake"'), "absolute link becomes a board-navigated anchor");
+  assert.ok(out.includes('href="#local"'), "in-page anchors are left alone");
+  assert.ok(out.includes('src="https://blog.example/img/soup.jpg"'), "images point at their original absolute URL");
   assert.ok(!/srcset/.test(out), "srcset dropped");
   assert.ok(out.includes('id="db-clip"'), "clip bar injected");
-  assert.ok(out.includes('"clip"'), "clip posts a message to the board");
+  assert.ok(out.includes('"clip"') && out.includes('"goto"') && out.includes('"ready"'), "bar posts clip/goto/ready messages to the board");
 });
 
 test("browse error page explains the block and names the URL", () => {

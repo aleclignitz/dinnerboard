@@ -562,7 +562,8 @@ h2{font-size:1.15rem;font-weight:700}
 </div>
 <div id="browseWrap" hidden style="position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;flex-direction:column">
   <div style="display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--surface)">
-    <button type="button" class="btn small ghost" id="browseClose">← Done</button>
+    <button type="button" class="btn small ghost" id="browseBack">← Back</button>
+    <button type="button" class="btn small ghost" id="browseClose">Done</button>
     <span id="browseAddr" class="muted" style="font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1"></span>
     <button type="button" class="btn small" id="browseClipBtn">Clip this recipe</button>
   </div>
@@ -1359,25 +1360,44 @@ h2{font-size:1.15rem;font-weight:700}
   }
 
   // ---- Browse & clip: the Paprika-style in-board browser ----
-  // The iframe loads a signed, script-free proxy of the page from the
-  // import-recipe function; its injected clip bar (and our own button)
-  // postMessage us the page URL, which then goes through runUrlImport.
-  let browseCurrentUrl = "";
+  // Pages arrive from the import-recipe function as sanitized HTML (JSON)
+  // and render in a srcdoc iframe — Supabase flattens function HTML
+  // responses to text/plain, so the page can't be served directly. Links
+  // inside postMessage us ("goto"), and we fetch the next page the same
+  // way; the injected clip bar ("clip") imports the page's URL through
+  // runUrlImport.
+  let browseCurrentUrl = "", browseStack = [];
+  async function fetchBrowse(url){
+    const data = await window.dinnerboard.browsePage(url);
+    browseCurrentUrl = data.url || url;
+    $("browseAddr").textContent = browseCurrentUrl;
+    $("browseFrame").srcdoc = data.html;
+    $("browseBack").disabled = !browseStack.length;
+  }
   async function openBrowse(raw){
     let target = (raw || "").trim();
     if(!target){ toast("Type a search or a site link first."); return; }
     if(!/^https?:\/\//i.test(target)) target = "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(target + " recipe");
-    if(!window.dinnerboard || !window.dinnerboard.browseUrl){ toast("The in-board browser isn't wired up on this board yet."); return; }
-    toast("Opening the browser…");
-    try{
-      const u = await window.dinnerboard.browseUrl(target);
-      browseCurrentUrl = target;
-      $("browseAddr").textContent = target;
-      $("browseFrame").src = u;
-      $("browseWrap").hidden = false;
-    }catch(e){ toast((e && e.message) || "Couldn't open the browser."); }
+    if(!window.dinnerboard || !window.dinnerboard.browsePage){ toast("The in-board browser isn't wired up on this board yet."); return; }
+    browseStack = [];
+    $("browseWrap").hidden = false;
+    $("browseAddr").textContent = "Loading…";
+    try{ await fetchBrowse(target); }
+    catch(e){ closeBrowse(); toast((e && e.message) || "Couldn't open the browser."); }
   }
-  function closeBrowse(){ $("browseWrap").hidden = true; $("browseFrame").src = "about:blank"; }
+  async function gotoBrowse(url){
+    if(!url) return;
+    browseStack.push(browseCurrentUrl);
+    $("browseAddr").textContent = "Loading…";
+    try{ await fetchBrowse(url); }
+    catch(e){ browseStack.pop(); toast((e && e.message) || "Couldn't load that page."); }
+  }
+  async function browseBackNav(){
+    const prev = browseStack.pop();
+    if(!prev){ return; }
+    try{ await fetchBrowse(prev); }catch(e){ toast((e && e.message) || "Couldn't go back."); }
+  }
+  function closeBrowse(){ $("browseWrap").hidden = true; $("browseFrame").srcdoc = ""; browseStack = []; }
   function clipBrowsed(){
     if(!browseCurrentUrl){ toast("Open a recipe page first."); return; }
     const url = browseCurrentUrl;
@@ -1387,7 +1407,9 @@ h2{font-size:1.15rem;font-weight:700}
   window.addEventListener("message", e=>{
     const d = e && e.data;
     if(!d || d.source !== "dinnerboard") return;
-    if(d.type === "nav" && d.url){ browseCurrentUrl = d.url; const a = $("browseAddr"); if(a) a.textContent = d.url; }
+    if($("browseWrap").hidden) return;
+    if(d.type === "ready" && d.url){ browseCurrentUrl = d.url; const a = $("browseAddr"); if(a) a.textContent = d.url; }
+    if(d.type === "goto" && d.url) gotoBrowse(d.url);
     if(d.type === "clip" && d.url){ browseCurrentUrl = d.url; clipBrowsed(); }
   });
 
@@ -1708,6 +1730,7 @@ h2{font-size:1.15rem;font-weight:700}
   $("featForm").addEventListener("submit", e=>{ e.preventDefault(); addFeatureRequest(); });
   $("browseForm").addEventListener("submit", e=>{ e.preventDefault(); openBrowse($("browseInput").value); });
   $("browseClose").addEventListener("click", closeBrowse);
+  $("browseBack").addEventListener("click", browseBackNav);
   $("browseClipBtn").addEventListener("click", clipBrowsed);
   $("pasteBtn").addEventListener("click", async ()=>{
     try{

@@ -170,17 +170,18 @@
       if (res.data && res.data.error) throw new Error(res.data.error);
       return res.data;
     },
-    // Paprika-style in-board browser: asks import-recipe for a signed browse
-    // URL for the given page. The board loads it in an iframe; links inside
-    // stay proxied (and script-free) for 30 minutes.
-    browseUrl: async function (url) {
+    // Paprika-style in-board browser: asks import-recipe for a page's
+    // sanitized, link-rewritten HTML ({html, url, blocked?}) as JSON. The
+    // board renders it in a srcdoc iframe (Supabase flattens function HTML
+    // responses to text/plain, so the page can't be served directly).
+    browsePage: async function (url) {
       var res = await client.functions.invoke("import-recipe", { body: { url: url, mode: "browse" } });
       if (res.error) {
         var msg = "";
         try { msg = (await res.error.context.json()).error || ""; } catch (e) { /* keep generic */ }
         throw new Error(msg || "Couldn't open the browser for that link.");
       }
-      return res.data.browseUrl;
+      return res.data;
     },
 
     // Asks the dispatch-workflow edge function to start an allow-listed workflow.

@@ -53,7 +53,7 @@ function checkUrl(raw: string): URL {
   return u;
 }
 
-async function fetchPage(start: URL): Promise<string> {
+async function fetchPage(start: URL): Promise<{ html: string; finalUrl: string }> {
   let url = start;
   for (let hop = 0; hop <= 5; hop++) {
     const ctrl = new AbortController();
@@ -88,70 +88,21 @@ async function fetchPage(start: URL): Promise<string> {
     if (!/text\/html|application\/xhtml/i.test(type)) throw new Error("That link isn't a web page.");
     const html = await res.text();
     if (html.length > MAX_BYTES) throw new Error("That page is unusually large, so it can't be imported this way — try the DinnerBoard Clip bookmarklet instead.");
-    return html;
+    return { html, finalUrl: url.toString() };
   }
   throw new Error("That link redirects too many times.");
 }
 
 // ---- Browse mode (Paprika-style in-board browser) ----
 // The board POSTs { mode: "browse", url } with its session token and gets
-// back a signed URL it can load in an iframe. Iframe navigations can't carry
-// the session header, so browse URLs are HMAC-signed (key: the service role
-// key, which never leaves the server) with a 30-minute expiry; every link
-// inside a proxied page is re-signed for its own target. The proxy strips
-// all scripts/forms, so nothing on a proxied page can run or post anywhere.
-const BROWSE_TTL_MS = 30 * 60 * 1000;
-const b64url = (bytes: ArrayBuffer | Uint8Array) =>
-  btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-async function browseKey(): Promise<CryptoKey> {
-  const secret = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "dinnerboard-browse";
-  return crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-}
-async function signBrowseUrl(fnUrl: string, target: string): Promise<string> {
-  const exp = Date.now() + BROWSE_TTL_MS;
-  const sig = await crypto.subtle.sign("HMAC", await browseKey(), new TextEncoder().encode(`${target}|${exp}`));
-  return `${fnUrl}?u=${encodeURIComponent(target)}&e=${exp}&t=${b64url(sig)}`;
-}
-async function verifyBrowse(reqUrl: URL): Promise<string | null> {
-  const target = reqUrl.searchParams.get("u") || "";
-  const exp = Number(reqUrl.searchParams.get("e") || 0);
-  const sig = (reqUrl.searchParams.get("t") || "").replace(/-/g, "+").replace(/_/g, "/");
-  if (!target || !exp || Date.now() > exp || !sig) return null;
-  try {
-    const bytes = Uint8Array.from(atob(sig.padEnd(Math.ceil(sig.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
-    const ok = await crypto.subtle.verify("HMAC", await browseKey(), bytes, new TextEncoder().encode(`${target}|${exp}`));
-    return ok ? target : null;
-  } catch { return null; }
-}
+// back { html, url } as JSON: the page, sanitized and link-rewritten by
+// proxy-html.js. The board renders it in a srcdoc iframe and navigates by
+// POSTing again for each tapped link. (Serving the HTML directly is not an
+// option: Supabase's gateway flattens function HTML responses to text/plain
+// with a sandbox CSP, which is why browse v1 showed raw markup.)
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
-
-  // Browse navigation (iframe): authenticated by the signed URL instead.
-  if (req.method === "GET") {
-    const target = await verifyBrowse(new URL(req.url));
-    // Framing is allowed only from the board itself (X-Frame-Options can't
-    // express a cross-origin allowance, so CSP frame-ancestors does it).
-    const htmlHeaders = { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "frame-ancestors https://aleclignitz.github.io" };
-    if (!target) return new Response(browseErrorPage("That browsing link has expired. Close this and open the browser again from the Recipe Box.", ""), { status: 401, headers: htmlHeaders });
-    let page: string;
-    try {
-      page = await fetchPage(checkUrl(target));
-    } catch (e) {
-      return new Response(browseErrorPage((e as Error).message, target), { status: 200, headers: htmlHeaders });
-    }
-    const fnUrl = (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/import-recipe"; // public URL - req.url inside the function is the internal route
-    // buildBrowsePage's sign callback is sync while HMAC signing is async,
-    // so links are first rewritten to marker tokens, then each marker is
-    // swapped for its signed proxy URL.
-    const markers = new Map<string, string>();
-    let n = 0;
-    const out = buildBrowsePage(page, target, (u: string) => { const id = `__DBPROXY_${n++}__`; markers.set(id, u); return id; });
-    let finalHtml = out;
-    for (const [id, u] of markers) finalHtml = finalHtml.split(id).join(await signBrowseUrl(fnUrl, u));
-    return new Response(finalHtml, { status: 200, headers: htmlHeaders });
-  }
-
   if (req.method !== "POST") return json(405, { error: "POST only" });
 
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
@@ -164,12 +115,15 @@ Deno.serve(async (req) => {
   try { const body = await req.json(); url = String(body.url || ""); html = String(body.html || ""); mode = String(body.mode || ""); } catch { /* fall through */ }
 
   if (mode === "browse") {
+    let target = "";
     try {
-      const target = checkUrl(url).toString();
-      const fnUrl = (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/import-recipe"; // public URL - req.url inside the function is the internal route
-      return json(200, { browseUrl: await signBrowseUrl(fnUrl, target) });
+      target = checkUrl(url).toString();
+      const fetched = await fetchPage(new URL(target));
+      return json(200, { html: buildBrowsePage(fetched.html, fetched.finalUrl), url: fetched.finalUrl });
     } catch (e) {
-      return json(422, { error: (e as Error).message || "Can't browse that link." });
+      // Blocked/unreachable pages still render in the browser overlay, as an
+      // explanation page in the same shape.
+      return json(200, { html: browseErrorPage((e as Error).message || "Can't browse that link.", target), url: target, blocked: true });
     }
   }
 
@@ -180,7 +134,7 @@ Deno.serve(async (req) => {
       pageUrl = url ? checkUrl(url).toString() : "";
     } else if (url) {
       pageUrl = checkUrl(url).toString();
-      html = await fetchPage(new URL(pageUrl));
+      html = (await fetchPage(new URL(pageUrl))).html;
     } else {
       return json(400, { error: "Give me a recipe link to import." });
     }

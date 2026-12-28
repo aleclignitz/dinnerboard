@@ -1,15 +1,19 @@
 // GENERATED from tools/recipe-import/proxy-html.mjs by tools/recipe-import/build-board-parser.mjs - do not edit here.
 // Helpers for the import-recipe function's browse mode: turns a fetched page
-// into a safe, self-contained document the board can show in its in-app
-// browser (the Paprika-style "browse to a recipe, tap Download" flow).
+// into a safe document the board shows in its in-app browser (the
+// Paprika-style "browse to a recipe, tap Clip" flow).
 //
-// - Every script/iframe/form the page shipped is stripped (nothing executes,
-//   nothing can post credentials anywhere).
-// - Links and images are rewritten through the proxy (via the `sign`
-//   callback, which returns a signed proxy URL for a target), so navigation
-//   stays inside the board's browser.
-// - A small clip bar is injected at the bottom: its button posts a message
-//   to the parent window (the board) asking it to import the page's URL.
+// Why not just iframe the proxied page? Supabase's gateway refuses to serve
+// renderable HTML from a function (it flattens Content-Type to text/plain
+// and adds a sandbox CSP), so the board receives this HTML as JSON and
+// renders it in a srcdoc iframe instead. Navigation therefore can't be real
+// links: every link is rewritten to a data-dburl anchor, an injected click
+// handler postMessages the board, and the board fetches the next page the
+// same way.
+//
+// Safety: every script/iframe/form the page shipped is stripped (nothing
+// executes, nothing can post credentials anywhere). Images are pointed at
+// their original absolute URLs (hotlinked, not proxied).
 //
 // Pure and dependency-free so it can be unit-tested in node and bundled into
 // the Deno edge function by build-board-parser.mjs.
@@ -45,18 +49,27 @@ function resolveUrl(raw, pageUrl) {
   }
 }
 
-function rewriteAttr(html, attr, pageUrl, sign) {
-  const re = new RegExp(`(<[^>]+\\s${attr}\\s*=\\s*)("([^"]*)"|'([^']*)')`, "gi");
-  return html.replace(re, (m, pre, _q, dq, sq) => {
+const escAttr = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+
+function rewriteLinks(html, pageUrl) {
+  return html.replace(/(<a\b[^>]*?\shref\s*=\s*)("([^"]*)"|'([^']*)')/gi, (m, pre, _q, dq, sq) => {
     const raw = dq !== undefined ? dq : sq;
+    if (!raw || raw.startsWith("#")) return m; // in-page anchor: leave it
     const abs = resolveUrl(raw, pageUrl);
-    if (!abs) return m;
-    const signed = sign(abs);
-    return `${pre}"${signed}"`;
+    if (!abs) return `${pre}"#"`; // mailto:/tel:/javascript: etc. go nowhere
+    return `${pre}"#" data-dburl="${escAttr(abs)}"`;
   });
 }
 
-export function buildBrowsePage(html, pageUrl, sign) {
+function absolutizeImages(html, pageUrl) {
+  return html.replace(/(<img\b[^>]*?\ssrc\s*=\s*)("([^"]*)"|'([^']*)')/gi, (m, pre, _q, dq, sq) => {
+    const raw = dq !== undefined ? dq : sq;
+    const abs = raw && resolveUrl(raw, pageUrl);
+    return abs ? `${pre}"${escAttr(abs)}"` : m;
+  });
+}
+
+export function buildBrowsePage(html, pageUrl) {
   let out = String(html || "");
   for (const tag of SKIP_TAGS) {
     if (tag === "link" || tag === "base") out = stripVoidTags(out, tag);
@@ -64,8 +77,8 @@ export function buildBrowsePage(html, pageUrl, sign) {
   }
   out = stripEventHandlers(out);
   out = out.replace(/(<[^>]+)\ssrcset\s*=\s*("[^"]*"|'[^']*')/gi, "$1");
-  out = rewriteAttr(out, "href", pageUrl, sign);
-  out = rewriteAttr(out, "src", pageUrl, sign);
+  out = rewriteLinks(out, pageUrl);
+  out = absolutizeImages(out, pageUrl);
 
   const bar = `<div style="position:fixed;left:0;right:0;bottom:0;z-index:2147483647;background:#2e2118;color:#fff8ec;font-family:system-ui,sans-serif;padding:10px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 -2px 12px rgba(0,0,0,.35)">
 <span style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${pageUrl.replace(/</g, "&lt;")}</span>
@@ -73,10 +86,15 @@ export function buildBrowsePage(html, pageUrl, sign) {
 </div>
 <div style="height:64px"></div>
 <script>
+var DB_URL = ${JSON.stringify(pageUrl)};
 document.getElementById("db-clip").addEventListener("click", function () {
-  parent.postMessage({ source: "dinnerboard", type: "clip", url: ${JSON.stringify(pageUrl)} }, "*");
+  parent.postMessage({ source: "dinnerboard", type: "clip", url: DB_URL }, "*");
 });
-parent.postMessage({ source: "dinnerboard", type: "nav", url: ${JSON.stringify(pageUrl)} }, "*");
+document.addEventListener("click", function (e) {
+  var a = e.target && e.target.closest ? e.target.closest("a[data-dburl]") : null;
+  if (a) { e.preventDefault(); parent.postMessage({ source: "dinnerboard", type: "goto", url: a.getAttribute("data-dburl") }, "*"); }
+});
+parent.postMessage({ source: "dinnerboard", type: "ready", url: DB_URL }, "*");
 </script>`;
   if (/<\/body\s*>/i.test(out)) out = out.replace(/<\/body\s*>/i, bar + "</body>");
   else out += bar;
@@ -89,7 +107,7 @@ export function browseErrorPage(message, pageUrl) {
 <h1 style="font-size:20px">Couldn't load that page here</h1>
 <p>${String(message || "").replace(/</g, "&lt;")}</p>
 <p style="word-break:break-all">${String(pageUrl || "").replace(/</g, "&lt;")}</p>
-<p>Some sites (NYT Cooking is one) block every server-side fetch, so no in-app browser can clip them. Those still work from a desktop browser with the DinnerBoard Clip bookmarklet.</p>
-<script>parent.postMessage({ source: "dinnerboard", type: "nav", url: ${JSON.stringify(pageUrl || "")} }, "*");</script>
+<p>Some sites (NYT Cooking is one) block every server-side fetch, and a web page can't carry your sign-in the way Paprika's native app browser can — so NYT recipes can't be clipped from a phone browser. They still work from a desktop browser with the DinnerBoard Clip bookmarklet, or send the link to Muse and it can pull the recipe into your box with a real browser.</p>
+<script>parent.postMessage({ source: "dinnerboard", type: "ready", url: ${JSON.stringify(pageUrl || "")} }, "*");</script>
 </body></html>`;
 }
