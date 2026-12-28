@@ -167,6 +167,21 @@ Return JSON with exactly this shape:
     delete meal.protein;
   }
 
+  // Household nights pinned on the board's calendar for dates in this window
+  // become those nights' meals verbatim (kind simple); the pins are consumed
+  // once the draft is saved.
+  const pins = await getCollection(supabase, "pins");
+  const pinByDate = new Map(pins.map((p) => [p.date, p]));
+  const usedPins = [];
+  for (const meal of plan.meals) {
+    const pin = pinByDate.get(meal.date);
+    if (pin) {
+      Object.assign(meal, { kind: "simple", title: pin.title, details: pin.details || "", thaw: pin.thaw || "", recipe: null });
+      delete meal.sourceRecipeId;
+      usedPins.push(pin);
+    }
+  }
+
   // STEP 6: save the draft
   const dayStamp = newStart.replace(/-/g, "");
   for (let i = 0; i < plan.meals.length; i++) {
@@ -182,6 +197,7 @@ Return JSON with exactly this shape:
     groceries: plan.groceries
   });
   await setDoc(supabase, "plan/current", { ...current, status: "drafted", pickup });
+  for (const pin of usedPins) await deleteDoc(supabase, `pins/${pin.id}`);
 
   console.log(`Drafted ${plan.meals.length} meals for ${newStart} to ${newEnd}. ${notes.join(" ")}`);
   await status(supabase, { status: "done", message: `Drafted ${plan.meals.length} meals for ${newStart} to ${newEnd}.` });

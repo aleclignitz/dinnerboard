@@ -51,6 +51,18 @@ h2{font-size:1.15rem;font-weight:700}
 .chip.leftovers{background:var(--sunk);color:var(--muted)}
 .chip.flex{background:transparent;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
 .chip.simple{background:var(--honey-soft);color:var(--honey)}
+.cal-dow{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:4px}
+.cal-dow span{text-align:center;font-size:.7rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.cal-week{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:4px}
+.cal-day{all:unset;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:5px 6px;min-height:76px;cursor:pointer;background:transparent}
+.cal-day:focus-visible{outline:2px solid var(--basil);outline-offset:-2px}
+.cal-day .n{font-weight:800;font-size:.8rem}
+.cal-day .t{display:block;font-size:.66rem;line-height:1.3;margin-top:2px;overflow:hidden}
+.cal-day .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px;vertical-align:1px}
+.cal-day.today{box-shadow:inset 0 0 0 2px var(--basil)}
+.cal-day.past{opacity:.55}
+.cal-day.sel{box-shadow:inset 0 0 0 2px var(--honey)}
+.cal-month{margin:16px 0 6px;font-weight:800;font-size:1.02rem}
 .chip.ice{background:var(--ice-soft);color:var(--ice)}
 
 /* tonight card */
@@ -552,7 +564,7 @@ h2{font-size:1.15rem;font-weight:700}
 
 <script>
 (function(){
-  const S = {meals:[],draft:[],history:[],notes:[],grocery:[],staples:[],freezer:[],ideas:[],requests:[],plan:null,dplan:null,automation:null,settings:null,planDraft:null,recipeCount:null,ads:null,loaded:{}};
+  const S = {meals:[],draft:[],history:[],notes:[],grocery:[],staples:[],freezer:[],ideas:[],requests:[],pins:[],plan:null,dplan:null,automation:null,settings:null,planDraft:null,recipeCount:null,ads:null,loaded:{}};
   const checked = new Set(); let wakeLock = null;
   let db = null, dbState = "pending", readOnly = false, tab = "today", openId = null;
   const $ = id => document.getElementById(id);
@@ -666,6 +678,63 @@ h2{font-size:1.15rem;font-weight:700}
     toast(msg, async ()=>{ if(await save(()=>apply(-1))) toast("Undone. The plan is back where it was."); });
   }
 
+  // ---------- Calendar view (Plan tab) ----------
+  // A scrollable calendar instead of week-by-week blocks: six weeks back
+  // (history included, so past weeks are easy to re-check) through eight
+  // weeks ahead, opening scrolled to the current week. Entry works on every
+  // visible day: inside the current/next plan it adds a real household
+  // night; further out it pins the night, and the pin becomes that date's
+  // meal verbatim when Muse drafts that week.
+  let planView = "list", calSel = null, calScrolled = false;
+  const KIND_DOT = {cook:"var(--basil)", simple:"var(--honey)", leftovers:"var(--muted)", flex:"var(--muted)"};
+  const mealAny = k => meals().find(m=>m.date===k) || S.history.find(m=>m.date===k) || null;
+  const pinOn = k => S.pins.find(p=>p.date===k) || null;
+  function mondayOf(k){ return addDays(k, -((dateOf(k).getDay()+6)%7)); }
+  function calPanelHtml(t){
+    const k = calSel, m = mealAny(k), pin = pinOn(k);
+    let h = '<div class="section" style="border:2px solid var(--honey);border-radius:14px;padding:12px 14px"><div class="section-head"><h2>'+fmt(k,{weekday:"long",month:"long",day:"numeric"})+'</h2><button type="button" class="iconbtn" data-act="calClose" aria-label="Close">'+X+'</button></div>';
+    if(m) h += '<p style="margin:4px 0"><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:'+(KIND_DOT[m.kind]||"var(--muted)")+'"></span><b>'+esc(m.title)+'</b> '+chip(m.kind)+(m._col==="draft"?' <span class="chip src">Next plan</span>':'')+'</p>'+(m.details?'<p class="muted" style="margin:2px 0">'+esc(m.details)+'</p>':'')+'<div class="row"><button type="button" class="btn small" data-act="open" data-id="'+esc(m.id)+'">Open this meal</button></div>';
+    else if(pin) h += '<p style="margin:4px 0"><b>'+esc(pin.title)+'</b> <span class="chip simple">Pinned</span></p>'+(pin.details?'<p class="muted" style="margin:2px 0">'+esc(pin.details)+'</p>':'')+'<p class="muted hint">Pinned for this night. When Muse drafts that week, this becomes the meal exactly as written.</p><div class="row"><button type="button" class="btn small ghost" data-act="calPinDel" data-id="'+esc(pin.id)+'">Remove pin</button></div>';
+    else h += '<p class="muted" style="margin:4px 0">'+(k<t ? "Nothing was planned this night." : "Nothing planned this night yet.")+'</p>';
+    if(!m && !pin && k>=t && !readOnly) h += '<div class="stack" style="margin-top:8px"><label style="display:block">Add a household night<input id="calTitle" type="text" maxlength="120" placeholder="e.g. Taco night" style="width:100%;margin-top:4px"></label><label style="display:block">Details<small>Optional.</small><input id="calDetails" type="text" maxlength="300" placeholder="e.g. Travel day — sandwiches on the road" style="width:100%;margin-top:4px"></label><div><button type="button" class="btn small" data-act="calAdd" data-date="'+esc(k)+'">Add to '+fmt(k,{weekday:"short",month:"short",day:"numeric"})+'</button></div>'+(boxNights().some(n=>n.date===k)?'':'<p class="muted hint" style="margin:0">This week isn\'t planned yet, so the night is pinned — it becomes the meal when Muse drafts that week.</p>')+'</div>';
+    return h + '</div>';
+  }
+  function renderCalendar(t){
+    const start = addDays(mondayOf(t), -42), end = addDays(mondayOf(t), 56+6);
+    let h = '<div class="cal-dow">'+["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=>'<span>'+d+'</span>').join("")+'</div>';
+    let lastMonth = "";
+    for(let w = start; w <= end; w = addDays(w,7)){
+      const mLabel = fmt(w,{month:"long",year:"numeric"});
+      if(mLabel!==lastMonth){ h += '<div class="cal-month">'+esc(mLabel)+'</div>'; lastMonth = mLabel; }
+      h += '<div class="cal-week">';
+      for(let i=0;i<7;i++){
+        const k = addDays(w,i), m = mealAny(k), pin = !m && pinOn(k);
+        const cls = ["cal-day"]; if(k<t) cls.push("past"); if(k===t) cls.push("today"); if(k===calSel) cls.push("sel");
+        h += '<button type="button" class="'+cls.join(" ")+'" data-act="calDay" data-date="'+esc(k)+'"'+(k===t?' id="calTodayCell"':'')+'><span class="n">'+dateOf(k).getDate()+'</span>'+
+          (m ? '<span class="t"><span class="dot" style="background:'+(KIND_DOT[m.kind]||"var(--muted)")+'"></span>'+esc(m.title)+'</span>'
+             : pin ? '<span class="t"><span class="dot" style="background:var(--honey)"></span>'+esc(pin.title)+' (pinned)</span>' : '')+
+          '</button>';
+      }
+      h += '</div>';
+    }
+    return h;
+  }
+  function maybeScrollCal(){
+    if(planView!=="cal" || calScrolled || tab!=="plan") return;
+    const el = $("calTodayCell");
+    if(el){ el.scrollIntoView({block:"center"}); calScrolled = true; }
+  }
+  async function calAddNight(k){
+    const title = ($("calTitle").value || "").trim();
+    if(!title){ toast("Name the night — e.g. Taco night."); return; }
+    const details = ($("calDetails").value || "").trim();
+    if(boxNights().some(n=>n.date===k)){ calSel = null; await addSimpleNight(k, title, details, ""); return; }
+    if(!(await save(()=>db.collection("pins").add({date:k, title, details, thaw:"", at:new Date().toISOString()})))) return;
+    calSel = null;
+    toast(title+" pinned for "+fmt(k,{weekday:"long",month:"short",day:"numeric"})+".");
+    render();
+  }
+
   function renderHeader(){
     const t = today();
     $("todayLabel").textContent = fmt(t,{weekday:"long",month:"short",day:"numeric"});
@@ -741,6 +810,12 @@ h2{font-size:1.15rem;font-weight:700}
     if(dbState==="none"){ $("planDyn").innerHTML = ""; return; }
     if(!S.loaded.meals){ $("planDyn").innerHTML = '<div class="empty">Loading the plan…</div>'; return; }
     let h = automationHtml() + statusHtml("plan");
+    h += '<div class="row" style="margin:2px 0 6px"><button type="button" class="btn small'+(planView==="list"?"":" ghost")+'" data-act="planList">List</button><button type="button" class="btn small'+(planView==="cal"?"":" ghost")+'" data-act="planCal">Calendar</button></div>';
+    if(planView==="cal"){
+      $("planDyn").innerHTML = h + (calSel ? calPanelHtml(t) : "") + renderCalendar(t) + '<div class="section"><button type="button" class="btn ghost small" data-act="clearPlan">Clear all meals</button></div>';
+      maybeScrollCal();
+      return;
+    }
     if(!cur.length && !nx.length){ $("planDyn").innerHTML = h+'<div class="empty">No meal plan yet. Muse adds each weekly plan here.</div>'; return; }
     // Add a household night: a named simple meal (taco night, frozen ribs
     // reheat) on any night in the current or next plan - no recipe needed.
@@ -1422,6 +1497,7 @@ h2{font-size:1.15rem;font-weight:700}
   }
 
   function setTab(t){
+    if(t!=="plan") calScrolled = false;
     tab = t;
     TABS.forEach(x=>{ $("v-"+x).hidden = x!==t; });
     document.querySelectorAll(".nav button").forEach(b=>{ if(b.dataset.tab===t) b.setAttribute("aria-current","page"); else b.removeAttribute("aria-current"); });
@@ -1473,6 +1549,12 @@ h2{font-size:1.15rem;font-weight:700}
     else if(act==="boxPlace") placeRecipe(b.dataset.date);
     else if(act==="boxDelete") deleteBoxRecipe();
     else if(act==="featDel"){ save(()=>db.doc("requests/"+id).delete()).then(ok=>{ if(ok) toast("Request removed."); }); }
+    else if(act==="planList"){ planView = "list"; render(); }
+    else if(act==="planCal"){ planView = "cal"; calScrolled = false; render(); }
+    else if(act==="calDay"){ calSel = b.dataset.date; render(); window.scrollTo(0,0); }
+    else if(act==="calClose"){ calSel = null; render(); }
+    else if(act==="calAdd"){ calAddNight(b.dataset.date); }
+    else if(act==="calPinDel"){ save(()=>db.doc("pins/"+id).delete()).then(ok=>{ if(ok){ calSel = null; toast("Pin removed."); render(); } }); }
     else if(act==="shift"){ const m = findMeal(id); if(m) shiftMeal(id, +b.dataset.n); }
     else if(act==="moveTo"){ const m = findMeal(id); if(m) moveMealTo(m, b.dataset.date); }
     else if(act==="impClose") closeImportPreview();
@@ -1602,7 +1684,7 @@ h2{font-size:1.15rem;font-weight:700}
       const user = await window.claude.use("user");
       if(user && user.can){ const w = await user.can("data.write"); if(w===false) readOnly = true; }
     }catch(e){}
-    ["meals","draft","history","notes","grocery","staples","freezer","ideas","requests"].forEach(c=>{
+    ["meals","draft","history","notes","grocery","staples","freezer","ideas","requests","pins"].forEach(c=>{
       db.collection(c).onSnapshot(snap=>{
         S[c] = snap.docs.map(d=>Object.assign({}, d.data(), {id:d.id, _col:c})); S.loaded[c] = true; render();
       }, err=>{ S.loaded[c] = true; render(); });

@@ -162,6 +162,12 @@ Search and manual adds need [sql/migrations/2026-11-16-recipe-box.sql](sql/migra
 
 ## Plan tab
 
+**List / Calendar toggle.** The Plan tab opens as the classic week-by-week list, or as a **Calendar**: a scrollable grid from six weeks back through eight weeks ahead that opens scrolled to the current week. Past weeks show what was actually cooked (history included), so looking back is easy; missed or travel weeks are just weeks with gaps. Tap any day for its panel — open the meal, or add an entry:
+
+- **Inside the current or next plan**, adding a household night writes a real `simple` meal (below).
+- **Further out**, the night is **pinned** (a doc in the `pins` collection, shown on the calendar with a gold dot). When Muse drafts that week, a pin on a date becomes that night's meal verbatim — kind `simple`, with its title/details/thaw — and the pin is consumed. Pins never block or corrupt a draft, and a pinned travel night ("sandwiches on the road") survives a skipped week.
+
+
 - **Move a meal:** open any meal from today onward — including meals in the proposed next plan — and use **Move this meal**: nudge it a day earlier or later, or pick a night to move it to. If that night already has a meal, the two trade places; a night left empty by a push-back is a plain move. Thaw reminders travel with each meal. **Push back** still slides a meal and everything after it by 1–2 days.
 - **Add a household night:** a simple named meal with no recipe behind it — taco night, frozen ribs reheat, pizza night. Give it a night, a name, and optionally one line of details ("ribs from the freezer, 300°F for 25 minutes") and a thaw note. It sits in the plan with a **Household** chip, can be moved and rated like any meal, and adds nothing to the grocery list. Muse's plan drafts can also propose `simple` nights (at most one a week).
 ### Local commands
