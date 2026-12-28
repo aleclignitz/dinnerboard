@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Dinner Board</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#FBF4EA">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&display=swap">
@@ -382,6 +384,15 @@ h2{font-size:1.15rem;font-weight:700}
       </form>
       <p class="muted hint" id="importStatus" role="status"></p>
       <p class="muted hint">If a site blocks the import (some paywalls do), open the recipe in your browser and use this bookmarklet on it — drag it to your bookmarks bar once: <a id="clipLink" href="#" onclick="return false">DinnerBoard Clip</a>. It reads the recipe out of the page you're already looking at and brings it here.</p>
+      <div style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
+        <div class="section-head"><h2 style="font-size:1.05rem">Browse &amp; clip</h2></div>
+        <p class="muted hint">Like Paprika's built-in browser — and the way to do this on a phone, where the bookmarklet doesn't work. Search or open a site right here, wander to the recipe, then tap <b>Clip this recipe</b>. Pages open read-only (no sign-ins), and a few sites — NYT Cooking among them — block every server fetch and still need the desktop bookmarklet. On Android you can also open a recipe in Chrome, tap <b>Share</b>, and pick DinnerBoard (add the board to your home screen first).</p>
+        <form class="addform" id="browseForm" autocomplete="off">
+          <input id="browseInput" type="text" placeholder="Search recipes, or paste a site link" aria-label="Search recipes or paste a site link">
+          <button class="btn" type="submit">Open browser</button>
+        </form>
+        <div class="row" style="margin-top:8px"><button type="button" class="btn small ghost" id="pasteBtn">Paste a link from the clipboard</button></div>
+      </div>
     </div>
     <div class="section">
       <div class="section-head"><h2>Find a recipe</h2><span class="count" id="boxCount"></span></div>
@@ -548,6 +559,14 @@ h2{font-size:1.15rem;font-weight:700}
 <div class="sheet" id="boxSheet" role="dialog" aria-modal="true" aria-labelledby="boxTitle" hidden>
   <div class="grab"></div>
   <div id="boxSheetDyn"></div>
+</div>
+<div id="browseWrap" hidden style="position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;flex-direction:column">
+  <div style="display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--surface)">
+    <button type="button" class="btn small ghost" id="browseClose">← Done</button>
+    <span id="browseAddr" class="muted" style="font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1"></span>
+    <button type="button" class="btn small" id="browseClipBtn">Clip this recipe</button>
+  </div>
+  <iframe id="browseFrame" title="Recipe browser" style="flex:1;border:0;width:100%;background:#fff"></iframe>
 </div>
 <div class="scrim" id="impScrim" hidden></div>
 <div class="sheet" id="impSheet" role="dialog" aria-modal="true" aria-labelledby="impTitle" hidden>
@@ -1339,6 +1358,50 @@ h2{font-size:1.15rem;font-weight:700}
     }finally{ IMP.busy = false; $("importBtn").disabled = false; }
   }
 
+  // ---- Browse & clip: the Paprika-style in-board browser ----
+  // The iframe loads a signed, script-free proxy of the page from the
+  // import-recipe function; its injected clip bar (and our own button)
+  // postMessage us the page URL, which then goes through runUrlImport.
+  let browseCurrentUrl = "";
+  async function openBrowse(raw){
+    let target = (raw || "").trim();
+    if(!target){ toast("Type a search or a site link first."); return; }
+    if(!/^https?:\/\//i.test(target)) target = "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(target + " recipe");
+    if(!window.dinnerboard || !window.dinnerboard.browseUrl){ toast("The in-board browser isn't wired up on this board yet."); return; }
+    toast("Opening the browser…");
+    try{
+      const u = await window.dinnerboard.browseUrl(target);
+      browseCurrentUrl = target;
+      $("browseAddr").textContent = target;
+      $("browseFrame").src = u;
+      $("browseWrap").hidden = false;
+    }catch(e){ toast((e && e.message) || "Couldn't open the browser."); }
+  }
+  function closeBrowse(){ $("browseWrap").hidden = true; $("browseFrame").src = "about:blank"; }
+  function clipBrowsed(){
+    if(!browseCurrentUrl){ toast("Open a recipe page first."); return; }
+    const url = browseCurrentUrl;
+    closeBrowse(); setTab("box");
+    runUrlImport(url);
+  }
+  window.addEventListener("message", e=>{
+    const d = e && e.data;
+    if(!d || d.source !== "dinnerboard") return;
+    if(d.type === "nav" && d.url){ browseCurrentUrl = d.url; const a = $("browseAddr"); if(a) a.textContent = d.url; }
+    if(d.type === "clip" && d.url){ browseCurrentUrl = d.url; clipBrowsed(); }
+  });
+
+  // Android Share sheet target (manifest share_target): Chrome sends the
+  // shared page as ?url= / ?text= / ?title= - import whatever link it holds.
+  function handleShareParams(){
+    try{
+      const q = new URLSearchParams(location.search);
+      const raw = q.get("url") || q.get("text") || "";
+      const m = String(raw).match(/https?:\/\/\S+/);
+      if(m){ setTab("box"); runUrlImport(m[0]); history.replaceState(null, "", location.pathname + location.hash); }
+    }catch(e){}
+  }
+
   // Bookmarklet (kept in sync with tools/recipe-import/bookmarklet.js):
   // installed by dragging the link in the import section to the bookmarks bar.
   function installClipLink(){
@@ -1643,6 +1706,17 @@ h2{font-size:1.15rem;font-weight:700}
   $("boxQuery").addEventListener("input", ()=>{ clearTimeout(boxTimer); boxTimer = setTimeout(runBoxSearch, 350); });
   $("recipeForm").addEventListener("submit", addBoxRecipe);
   $("featForm").addEventListener("submit", e=>{ e.preventDefault(); addFeatureRequest(); });
+  $("browseForm").addEventListener("submit", e=>{ e.preventDefault(); openBrowse($("browseInput").value); });
+  $("browseClose").addEventListener("click", closeBrowse);
+  $("browseClipBtn").addEventListener("click", clipBrowsed);
+  $("pasteBtn").addEventListener("click", async ()=>{
+    try{
+      const t = await navigator.clipboard.readText();
+      const m = String(t || "").match(/https?:\/\/\S+/);
+      if(m){ $("importUrl").value = m[0]; runUrlImport(m[0]); }
+      else toast("No link on the clipboard.");
+    }catch(e){ toast("Clipboard isn't available here — long-press the link box and paste instead."); $("importUrl").focus(); }
+  });
   // The household-night form is rendered inside the Plan tab's dynamic HTML,
   // so its submit is handled by delegation.
   document.addEventListener("submit", e=>{
@@ -1671,6 +1745,7 @@ h2{font-size:1.15rem;font-weight:700}
   setTab(TABS.includes(h0) ? h0 : "today");
   render();
   handleImportHash();
+  handleShareParams();
 
   // Re-render at midnight so "tonight" rolls over on a wall display.
   setInterval(()=>{ const k = today(); if(k!==render.lastDay){ render.lastDay = k; render(); } }, 60000);

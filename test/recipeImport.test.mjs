@@ -64,3 +64,30 @@ test("heuristic fallback is low confidence when there is no structured data", ()
 test("non-recipe page returns null", () => {
   assert.equal(parseRecipeHtml("<html><body><p>hello</p></body></html>", "https://example.com"), null);
 });
+
+import { buildBrowsePage, browseErrorPage } from "../tools/recipe-import/proxy-html.mjs";
+
+test("browse page: strips scripts/forms, rewrites links through the proxy, injects the clip bar", () => {
+  const sign = (u) => "https://fn.example/browse?u=" + encodeURIComponent(u);
+  const html = `<html><head><script src="https://x.example/app.js"></script><link rel="stylesheet" href="/s.css"></head>
+<body><form action="/login"><input type="password"></form>
+<a href="/recipes/soup" onclick="steal()">Soup</a>
+<img src="img/soup.jpg" srcset="img/soup@2x.jpg 2x">
+<script>track()</script><p>Boil water.</p></body></html>`;
+  const out = buildBrowsePage(html, "https://blog.example/post", sign);
+  assert.ok(!/<script src=/.test(out), "external script stripped");
+  assert.ok(!/track\(\)/.test(out), "inline script stripped");
+  assert.ok(!/<form/.test(out), "form wrapper stripped");
+  assert.ok(!/onclick/.test(out), "event handlers stripped");
+  assert.ok(out.includes("https://fn.example/browse?u=" + encodeURIComponent("https://blog.example/recipes/soup")), "link rewritten through proxy");
+  assert.ok(out.includes("https://fn.example/browse?u=" + encodeURIComponent("https://blog.example/img/soup.jpg")), "image rewritten through proxy");
+  assert.ok(!/srcset/.test(out), "srcset dropped");
+  assert.ok(out.includes('id="db-clip"'), "clip bar injected");
+  assert.ok(out.includes('"clip"'), "clip posts a message to the board");
+});
+
+test("browse error page explains the block and names the URL", () => {
+  const out = browseErrorPage("HTTP 403", "https://cooking.nytimes.com/recipes/1");
+  assert.ok(out.includes("cooking.nytimes.com"));
+  assert.ok(out.includes("HTTP 403"));
+});

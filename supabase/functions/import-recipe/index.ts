@@ -12,6 +12,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 // @ts-ignore: plain-JS sibling generated from tools/recipe-import/parse-recipe.mjs
 import { parseRecipeHtml } from "./parse-recipe.js";
+// @ts-ignore: plain-JS sibling generated from tools/recipe-import/proxy-html.mjs
+import { buildBrowsePage, browseErrorPage } from "./proxy-html.js";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -91,8 +93,65 @@ async function fetchPage(start: URL): Promise<string> {
   throw new Error("That link redirects too many times.");
 }
 
+// ---- Browse mode (Paprika-style in-board browser) ----
+// The board POSTs { mode: "browse", url } with its session token and gets
+// back a signed URL it can load in an iframe. Iframe navigations can't carry
+// the session header, so browse URLs are HMAC-signed (key: the service role
+// key, which never leaves the server) with a 30-minute expiry; every link
+// inside a proxied page is re-signed for its own target. The proxy strips
+// all scripts/forms, so nothing on a proxied page can run or post anywhere.
+const BROWSE_TTL_MS = 30 * 60 * 1000;
+const b64url = (bytes: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function browseKey(): Promise<CryptoKey> {
+  const secret = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "dinnerboard-browse";
+  return crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+}
+async function signBrowseUrl(fnUrl: string, target: string): Promise<string> {
+  const exp = Date.now() + BROWSE_TTL_MS;
+  const sig = await crypto.subtle.sign("HMAC", await browseKey(), new TextEncoder().encode(`${target}|${exp}`));
+  return `${fnUrl}?u=${encodeURIComponent(target)}&e=${exp}&t=${b64url(sig)}`;
+}
+async function verifyBrowse(reqUrl: URL): Promise<string | null> {
+  const target = reqUrl.searchParams.get("u") || "";
+  const exp = Number(reqUrl.searchParams.get("e") || 0);
+  const sig = (reqUrl.searchParams.get("t") || "").replace(/-/g, "+").replace(/_/g, "/");
+  if (!target || !exp || Date.now() > exp || !sig) return null;
+  try {
+    const bytes = Uint8Array.from(atob(sig.padEnd(Math.ceil(sig.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+    const ok = await crypto.subtle.verify("HMAC", await browseKey(), bytes, new TextEncoder().encode(`${target}|${exp}`));
+    return ok ? target : null;
+  } catch { return null; }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+
+  // Browse navigation (iframe): authenticated by the signed URL instead.
+  if (req.method === "GET") {
+    const target = await verifyBrowse(new URL(req.url));
+    // Framing is allowed only from the board itself (X-Frame-Options can't
+    // express a cross-origin allowance, so CSP frame-ancestors does it).
+    const htmlHeaders = { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "frame-ancestors https://aleclignitz.github.io" };
+    if (!target) return new Response(browseErrorPage("That browsing link has expired. Close this and open the browser again from the Recipe Box.", ""), { status: 401, headers: htmlHeaders });
+    let page: string;
+    try {
+      page = await fetchPage(checkUrl(target));
+    } catch (e) {
+      return new Response(browseErrorPage((e as Error).message, target), { status: 200, headers: htmlHeaders });
+    }
+    const fnUrl = new URL(req.url).origin + new URL(req.url).pathname;
+    // buildBrowsePage's sign callback is sync while HMAC signing is async,
+    // so links are first rewritten to marker tokens, then each marker is
+    // swapped for its signed proxy URL.
+    const markers = new Map<string, string>();
+    let n = 0;
+    const out = buildBrowsePage(page, target, (u: string) => { const id = `__DBPROXY_${n++}__`; markers.set(id, u); return id; });
+    let finalHtml = out;
+    for (const [id, u] of markers) finalHtml = finalHtml.split(id).join(await signBrowseUrl(fnUrl, u));
+    return new Response(finalHtml, { status: 200, headers: htmlHeaders });
+  }
+
   if (req.method !== "POST") return json(405, { error: "POST only" });
 
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
@@ -101,8 +160,18 @@ Deno.serve(async (req) => {
   const { data, error } = await supabase.auth.getUser(token);
   if (error || !data?.user) return json(401, { error: "Invalid session" });
 
-  let url = "", html = "";
-  try { const body = await req.json(); url = String(body.url || ""); html = String(body.html || ""); } catch { /* fall through */ }
+  let url = "", html = "", mode = "";
+  try { const body = await req.json(); url = String(body.url || ""); html = String(body.html || ""); mode = String(body.mode || ""); } catch { /* fall through */ }
+
+  if (mode === "browse") {
+    try {
+      const target = checkUrl(url).toString();
+      const fnUrl = new URL(req.url).origin + new URL(req.url).pathname;
+      return json(200, { browseUrl: await signBrowseUrl(fnUrl, target) });
+    } catch (e) {
+      return json(422, { error: (e as Error).message || "Can't browse that link." });
+    }
+  }
 
   try {
     let pageUrl = "";

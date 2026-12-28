@@ -28,3 +28,9 @@ const board = header +
   "\nwindow.RecipeImport = { " + exported.join(", ") + " };\n})();\n";
 writeFileSync(root + "/docs/recipe-import.js", board);
 console.log("wrote docs/recipe-import.js");
+
+// Same treatment for the browse-proxy page builder (edge function only).
+const proxySrc = readFileSync(root + "/tools/recipe-import/proxy-html.mjs", "utf-8");
+writeFileSync(root + "/supabase/functions/import-recipe/proxy-html.js",
+  "// GENERATED from tools/recipe-import/proxy-html.mjs by tools/recipe-import/build-board-parser.mjs - do not edit here.\n" + proxySrc);
+console.log("wrote supabase/functions/import-recipe/proxy-html.js");
