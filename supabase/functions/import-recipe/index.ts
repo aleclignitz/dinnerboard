@@ -140,7 +140,7 @@ Deno.serve(async (req) => {
     } catch (e) {
       return new Response(browseErrorPage((e as Error).message, target), { status: 200, headers: htmlHeaders });
     }
-    const fnUrl = new URL(req.url).origin + new URL(req.url).pathname;
+    const fnUrl = (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/import-recipe"; // public URL - req.url inside the function is the internal route
     // buildBrowsePage's sign callback is sync while HMAC signing is async,
     // so links are first rewritten to marker tokens, then each marker is
     // swapped for its signed proxy URL.
@@ -166,7 +166,7 @@ Deno.serve(async (req) => {
   if (mode === "browse") {
     try {
       const target = checkUrl(url).toString();
-      const fnUrl = new URL(req.url).origin + new URL(req.url).pathname;
+      const fnUrl = (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/import-recipe"; // public URL - req.url inside the function is the internal route
       return json(200, { browseUrl: await signBrowseUrl(fnUrl, target) });
     } catch (e) {
       return json(422, { error: (e as Error).message || "Can't browse that link." });
