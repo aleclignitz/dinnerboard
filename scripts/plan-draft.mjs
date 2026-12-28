@@ -52,6 +52,12 @@ async function promoteDueDraft(supabase, today) {
 
 async function main() {
   const supabase = getSupabase();
+  // Capture a board "requested" status before overwriting it: the board's
+  // manual-fetch button sets settings/planDraft to "requested", and a local
+  // Muse run answering that request counts as manual (like the old GitHub
+  // workflow_dispatch), so it may draft on any day a plan is due.
+  const priorDraft = await getDoc(supabase, "settings/planDraft");
+  const boardRequested = !!priorDraft && priorDraft.status === "requested";
   await status(supabase, { status: "running", message: "" });
 
   if (!(await automationEnabled(supabase))) {
@@ -89,7 +95,7 @@ async function main() {
   }
   // A scheduled run only starts a new draft on the configured plan day (promotion above still
   // runs daily); a manual run from the board's button drafts whenever a plan is due.
-  const manual = process.env.GITHUB_EVENT_NAME === "workflow_dispatch";
+  const manual = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" || process.env.DINNERBOARD_MANUAL === "1" || process.env.DINNERBOARD_RUN === "manual" || boardRequested;
   if (!manual && weekdayOf(today) !== dayNameToIndex(settings.planDay)) {
     const message = `Next plan is due, but today isn't the configured plan day (${settings.planDay}).`;
     console.log(message, notes.join(" "));

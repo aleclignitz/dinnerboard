@@ -10,9 +10,12 @@ import { loadSettings, automationEnabled } from "./lib/settings.mjs";
 import { addDays, scheduledWindowOpen, todayInZone } from "./lib/planWindow.mjs";
 
 async function main() {
-  const scheduled = process.env.GITHUB_EVENT_NAME === "schedule";
-  // Scheduled runs fire twice (CDT and CST); manual runs always go.
-  if (scheduled && !scheduledWindowOpen()) {
+  const ghScheduled = process.env.GITHUB_EVENT_NAME === "schedule";
+  const scheduled = ghScheduled || process.env.DINNERBOARD_RUN === "scheduled";
+  // GitHub scheduled runs fire twice (CDT and CST) and use the 11 PM window to
+  // dedupe; a Muse scheduled run fires once at the right local time already.
+  // Manual runs always go.
+  if (ghScheduled && !scheduledWindowOpen()) {
     console.log("Scheduled run outside the 11 PM Chicago window (DST twin). Skipping.");
     return;
   }
