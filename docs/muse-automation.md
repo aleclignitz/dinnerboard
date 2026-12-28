@@ -77,3 +77,18 @@ on the Muse subscription. The trade-off is latency and locality: jobs run
 when Muse is up and on the household's own schedule, not on GitHub's
 always-on runners — which is why board-triggered jobs are "within ~15
 minutes" rather than "within a minute or two".
+
+## Feature requests (the board's Muse tab)
+
+The board's Muse tab has a **Feature requests** box: anyone signed in
+(built for Shelby) describes a change, and it lands in the Supabase
+`requests` collection with `status: "new"`. A Muse cron
+(`dinnerboard-feature-requests`, every 30 min, 06:00–22:30 CT) works the
+box: small, clear changes to this repo are implemented, tested
+(`npm test` + board syntax check), committed, pushed through the desktop
+deploy path, verified live on GitHub Pages, and answered on the board
+itself (`status: "done"` + a plain-words `reply`). Ambiguous, destructive,
+schema/auth, or out-of-repo asks are never guessed at: they get
+`status: "question"` with the question in `reply`, and Alec is asked in
+chat. Every shipped change is also reported to Alec in chat, one line
+each.

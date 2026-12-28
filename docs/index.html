@@ -464,6 +464,16 @@ h2{font-size:1.15rem;font-weight:700}
   <!-- MUSE: plain rendered text only (no hidden nodes, no data-* attrs, no JS needed to read it) - visit #muse directly. -->
   <section class="view" id="v-muse" hidden>
     <div class="section" style="margin-top:0">
+      <div class="section-head"><h2>Feature requests</h2></div>
+      <p class="muted hint">Want this board to work differently? Ask here. Muse checks this box every half hour during the day, makes small changes to the live site, and answers right here. Anything big or unclear gets flagged for a decision instead of guessed at.</p>
+      <form class="sform" id="featForm" autocomplete="off">
+        <label>Your name<small>Optional — so Muse knows who asked.</small><input id="featBy" type="text" maxlength="40" placeholder="e.g. Shelby"></label>
+        <label>What should change?<textarea id="featText" rows="3" required maxlength="1000" placeholder="e.g. Make tonight's meal bigger on the home screen"></textarea></label>
+        <div><button class="btn" type="submit">Send to Muse</button></div>
+      </form>
+      <ul class="list" id="featList" style="margin-top:14px"></ul>
+    </div>
+    <div class="section">
       <p id="museStatus" style="font-family:monospace;font-weight:700"></p>
       <pre id="museText" style="white-space:pre-wrap;font-family:monospace;margin:0"></pre>
     </div>
@@ -542,7 +552,7 @@ h2{font-size:1.15rem;font-weight:700}
 
 <script>
 (function(){
-  const S = {meals:[],draft:[],history:[],notes:[],grocery:[],staples:[],freezer:[],ideas:[],plan:null,dplan:null,automation:null,settings:null,planDraft:null,recipeCount:null,ads:null,loaded:{}};
+  const S = {meals:[],draft:[],history:[],notes:[],grocery:[],staples:[],freezer:[],ideas:[],requests:[],plan:null,dplan:null,automation:null,settings:null,planDraft:null,recipeCount:null,ads:null,loaded:{}};
   const checked = new Set(); let wakeLock = null;
   let db = null, dbState = "pending", readOnly = false, tab = "today", openId = null;
   const $ = id => document.getElementById(id);
@@ -973,6 +983,30 @@ h2{font-size:1.15rem;font-weight:700}
     tx.textContent = orderText();
   }
 
+  // Feature requests: anyone signed in can leave one; Muse (Merlin) checks
+  // the box every half hour during the day, ships small changes to the live
+  // board, and answers here via the status + reply fields.
+  const FEAT_STATUS = {new:"Requested", working:"Muse is on it", done:"Done", question:"Needs a decision", declined:"Not doing"};
+  function renderRequests(){
+    const el = $("featList"); if(!el) return;
+    const rs = S.requests.slice().sort((a,b)=>(b.at||"")<(a.at||"")?-1:1);
+    el.innerHTML = rs.length ? rs.map(r=>'<li><span class="txt">'+esc(r.text)+
+      '<span style="display:block;margin-top:2px"><span class="chip '+(r.status==="done"?"cook":r.status==="question"?"replace":r.status==="declined"?"flex":"src")+'">'+esc(FEAT_STATUS[r.status]||"Requested")+'</span> '+
+      '<span class="muted" style="font-size:.8rem">'+(r.by?esc(r.by)+" · ":"")+(r.at?new Date(r.at).toLocaleDateString("en-US",{month:"short",day:"numeric"})+" "+new Date(r.at).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):"")+'</span></span>'+
+      (r.reply?'<span style="display:block;margin-top:4px">'+esc(r.reply)+'</span>':'')+'</span>'+
+      '<button type="button" class="iconbtn" data-act="featDel" data-id="'+esc(r.id)+'" aria-label="Delete request">'+X+'</button></li>').join("")
+      : '<li class="muted" style="background:transparent;padding-left:0">No requests yet.</li>';
+  }
+  async function addFeatureRequest(){
+    if(!db || readOnly){ toast("You can view the board but not change it."); return; }
+    const text = $("featText").value.trim();
+    if(!text){ toast("Describe the change first."); return; }
+    const by = $("featBy").value.trim();
+    if(!(await save(()=>db.collection("requests").add({text, by, at:new Date().toISOString(), status:"new"})))) return;
+    $("featText").value = "";
+    toast("Sent. Muse checks every half hour during the day and answers here.");
+  }
+
   // ---------- Recipe Box ----------
   const SRC = {nyt:"NYT Cooking", paprika:"Paprika", manual:"Added by you"};
   const BOX_LIMIT = 40;
@@ -1382,7 +1416,7 @@ h2{font-size:1.15rem;font-weight:700}
   }
 
   function render(){
-    renderHeader(); renderToday(); renderPlan(); renderShop(); renderDeals(); renderFeedback(); renderSettings(); renderMuseOrder();
+    renderHeader(); renderToday(); renderPlan(); renderShop(); renderDeals(); renderFeedback(); renderSettings(); renderMuseOrder(); renderRequests();
     if(openId) renderSheet();
     if(boxRecipe) renderBoxSheet();
   }
@@ -1438,6 +1472,7 @@ h2{font-size:1.15rem;font-weight:700}
     else if(act==="boxClose") closeBoxSheet();
     else if(act==="boxPlace") placeRecipe(b.dataset.date);
     else if(act==="boxDelete") deleteBoxRecipe();
+    else if(act==="featDel"){ save(()=>db.doc("requests/"+id).delete()).then(ok=>{ if(ok) toast("Request removed."); }); }
     else if(act==="shift"){ const m = findMeal(id); if(m) shiftMeal(id, +b.dataset.n); }
     else if(act==="moveTo"){ const m = findMeal(id); if(m) moveMealTo(m, b.dataset.date); }
     else if(act==="impClose") closeImportPreview();
@@ -1525,6 +1560,7 @@ h2{font-size:1.15rem;font-weight:700}
   $("boxSearchForm").addEventListener("submit", e=>{ e.preventDefault(); runBoxSearch(); });
   $("boxQuery").addEventListener("input", ()=>{ clearTimeout(boxTimer); boxTimer = setTimeout(runBoxSearch, 350); });
   $("recipeForm").addEventListener("submit", addBoxRecipe);
+  $("featForm").addEventListener("submit", e=>{ e.preventDefault(); addFeatureRequest(); });
   // The household-night form is rendered inside the Plan tab's dynamic HTML,
   // so its submit is handled by delegation.
   document.addEventListener("submit", e=>{
@@ -1566,7 +1602,7 @@ h2{font-size:1.15rem;font-weight:700}
       const user = await window.claude.use("user");
       if(user && user.can){ const w = await user.can("data.write"); if(w===false) readOnly = true; }
     }catch(e){}
-    ["meals","draft","history","notes","grocery","staples","freezer","ideas"].forEach(c=>{
+    ["meals","draft","history","notes","grocery","staples","freezer","ideas","requests"].forEach(c=>{
       db.collection(c).onSnapshot(snap=>{
         S[c] = snap.docs.map(d=>Object.assign({}, d.data(), {id:d.id, _col:c})); S.loaded[c] = true; render();
       }, err=>{ S.loaded[c] = true; render(); });

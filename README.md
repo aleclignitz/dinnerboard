@@ -133,6 +133,10 @@ test/                       Unit tests (Node's built-in runner, no network)
 8. **Open the Settings tab** and follow **Get started** (below). No database seeding is needed.
 9. **Test manually:** **Weekly ad fetch** in Actions has a **Dry run** checkbox that fetches from Flipp and writes nothing. For the plan/grocery jobs, ask Muse to run one, or run the script locally and answer its `.muse-queue` requests (see [docs/muse-automation.md](docs/muse-automation.md)).
 
+## Feature requests (Muse tab)
+
+The **Muse** tab has a live **Feature requests** box, built so anyone in the household (especially Shelby) can ask for changes to the board itself. A request lands in the Supabase `requests` collection; Muse checks the box every 30 minutes during the day (6 AM–10:30 PM CT), implements small, clear changes, tests them, pushes to `main` (GitHub Pages redeploys), and answers on the board with a status — **Requested / Muse is on it / Done / Needs a decision / Not doing** — plus a short reply saying what changed. Big or unclear asks are flagged as *Needs a decision* rather than guessed at, and every shipped change is reported to Alec. See [docs/muse-automation.md](docs/muse-automation.md).
+
 ## First use and the Settings tab
 
 The board's **Settings** tab replaces manual database seeding:
