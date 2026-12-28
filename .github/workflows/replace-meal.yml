@@ -1,7 +1,10 @@
 name: Replace meal
 
 on:
-  # Started by the board's "Replace this meal" button.
+  # RETIRED 2026-12-27: replacements run locally under Muse now - the
+  # board's Replace button leaves a request in settings/museRequest (see
+  # docs/muse-automation.md). Manual dispatch fails fast at the first LLM
+  # call because no Muse is listening in GitHub Actions.
   workflow_dispatch: {}
 
 concurrency:
@@ -15,7 +18,6 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       PLAN_GUIDELINES: ${{ vars.PLAN_GUIDELINES }}
       PLAN_MAX_COOK_MINUTES: ${{ vars.PLAN_MAX_COOK_MINUTES }}
     steps:

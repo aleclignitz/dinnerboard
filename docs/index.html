@@ -50,6 +50,7 @@ h2{font-size:1.15rem;font-weight:700}
 .chip.cook{background:var(--basil);color:var(--on-basil)}
 .chip.leftovers{background:var(--sunk);color:var(--muted)}
 .chip.flex{background:transparent;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
+.chip.simple{background:var(--honey-soft);color:var(--honey)}
 .chip.ice{background:var(--ice-soft);color:var(--ice)}
 
 /* tonight card */
@@ -437,7 +438,7 @@ h2{font-size:1.15rem;font-weight:700}
       <form class="sform" id="settingsForm" autocomplete="off">
         <label>First plan starts on<small>Nothing is planned before this date. Ignored once a plan exists.</small>
           <input id="setStart" type="date"></label>
-        <label>Plan day<small>Day of the week Claude drafts the next week's plan.</small>
+        <label>Plan day<small>Day of the week Muse drafts the next week's plan.</small>
           <select id="setPlanDay"><option value="">Default (Wednesday)</option><option value="sunday">Sunday</option><option value="monday">Monday</option><option value="tuesday">Tuesday</option><option value="wednesday">Wednesday</option><option value="thursday">Thursday</option><option value="friday">Friday</option><option value="saturday">Saturday</option></select></label>
         <label>Delivery day<small>Day groceries are delivered. The list is built the night before; cooking starts the day after.</small>
           <select id="setDeliveryDay"><option value="">Default (Thursday)</option><option value="sunday">Sunday</option><option value="monday">Monday</option><option value="tuesday">Tuesday</option><option value="wednesday">Wednesday</option><option value="thursday">Thursday</option><option value="friday">Friday</option><option value="saturday">Saturday</option></select></label>
@@ -504,7 +505,7 @@ h2{font-size:1.15rem;font-weight:700}
   </div>
   <div class="section" id="replaceWrap" hidden>
     <div class="section-head"><h2>Not feeling this one?</h2></div>
-    <p class="muted hint">Claude picks a different meal right away and shows it here. Not what you wanted? Replace it again. Add a note to steer the pick.</p>
+    <p class="muted hint">Muse picks a different meal and shows it here, usually within a few minutes. Not what you wanted? Replace it again. Add a note to steer the pick.</p>
     <input id="replaceNote" type="text" maxlength="120" placeholder="e.g. no fish, or a pork dish" aria-label="What you'd like instead (optional)" style="width:100%;margin:8px 0">
     <div id="replaceBtn"></div>
   </div>
@@ -512,10 +513,11 @@ h2{font-size:1.15rem;font-weight:700}
     <div class="section-head"><h2>Push back</h2></div>
     <div class="push" id="pushBtns"></div>
   </div>
-  <div class="section" id="swapWrap">
-    <div class="section-head"><h2>Trade places with another day</h2></div>
-    <p class="muted hint">Only these two meals change days. The thaw reminder moves with each meal.</p>
-    <div class="swaplist" id="swapList"></div>
+  <div class="section" id="moveWrap">
+    <div class="section-head"><h2>Move this meal</h2></div>
+    <p class="muted hint">Nudge it a day, or pick a night to move it to. If that night already has a meal, the two trade places. Thaw reminders move with each meal.</p>
+    <div class="push" id="moveBtns"></div>
+    <div class="swaplist" id="moveList"></div>
   </div>
 </div>
 
@@ -554,7 +556,7 @@ h2{font-size:1.15rem;font-weight:700}
   const STAR = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 3.2 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17.2l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>';
   const SNOW = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 2 3-2M9 20l3-2 3 2"/></svg>';
   const X = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-  const KIND = {cook:"Cook night",leftovers:"Leftovers",flex:"Flexible"};
+  const KIND = {cook:"Cook night",leftovers:"Leftovers",flex:"Flexible",simple:"Household"};
   const QTY_RE = /^(?:\d+\s*\/\s*\d+|\d+(?:\.\d+)?|[½¼¾⅓⅔⅛⅜⅝⅞])(?:\s*-\s*(?:\d+\s*\/\s*\d+|\d+(?:\.\d+)?))?\s*(?:tsp|teaspoons?|tbsp|tablespoons?|cups?|oz|ounces?|lbs?|pounds?|g|grams?|kg|kilograms?|ml|milliliters?|l|liters?|cloves?|cans?|jars?|packages?|pkgs?|bunche?s?|pinche?s?|dashe?s?|slices?|sprigs?|stalks?|heads?|sticks?|bags?)?\.?\s*(?:of\s+)?/i;
   // Strips a leading quantity/unit ("1 Tbsp Fresh Sage" -> "Fresh Sage") for use as a staple name.
   const stripQty = s => { const t = String(s||"").trim().replace(QTY_RE,"").trim(); return t ? t.charAt(0).toUpperCase()+t.slice(1) : String(s||"").trim(); };
@@ -597,7 +599,7 @@ h2{font-size:1.15rem;font-weight:700}
       return '<div class="status attn"><b>Next plan is ready to review</b><span>'+(range?range+". ":"")+'Tap a meal to replace it with a new pick. The grocery list is built automatically the night before delivery, or confirm now to build it early.'+(n?' '+n+' meal'+(n>1?'s':'')+' being replaced.':'')+'</span>'+note+
         '<div class="row">'+(where!=="plan"?'<button type="button" class="btn small ghost" data-tab="plan">Review the plan</button>':'')+'<button type="button" class="btn small" data-act="buildNow">Confirm plan & build list now</button></div></div>';
     }
-    if(st==="approved") return '<div class="status"><b>Plan approved</b><span>Claude builds the grocery list the night before delivery'+(pickup?' for '+esc(pickup):'')+', or you can build it now.</span>'+note+'<div class="row"><button type="button" class="btn small" data-act="buildNow">Build the list now</button></div></div>';
+    if(st==="approved") return '<div class="status"><b>Plan approved</b><span>Muse builds the grocery list the night before delivery'+(pickup?' for '+esc(pickup):'')+', or you can build it now.</span>'+note+'<div class="row"><button type="button" class="btn small" data-act="buildNow">Build the list now</button></div></div>';
     if(st==="list_ready") return '<div class="status attn"><b>Your grocery store list is ready</b><span>Copy it and send it to Muse. Once Muse has placed the order, tap I placed the order.</span>'+note+
       '<div class="row"><button type="button" class="btn small" data-act="copy">Copy list for Muse</button><button type="button" class="btn small ghost" data-act="ordered">I placed the order</button><button type="button" class="btn small ghost" data-act="buildNow">Rebuild list</button></div></div>';
     if(st==="cart_built") return '<div class="status attn"><b>Your grocery store cart is ready</b><span>Open the grocery store app, check the cart'+(pickup?' and the '+esc(pickup)+' pickup time':'')+', then place the order.</span>'+note+'<div class="row"><button type="button" class="btn small" data-act="ordered">I placed the order</button></div></div>';
@@ -606,7 +608,7 @@ h2{font-size:1.15rem;font-weight:700}
   }
   function automationHtml(){
     if(S.automation && S.automation.enabled === true) return "";
-    return '<div class="status attn"><b>Automation is off</b><span>The weekly plan draft and grocery list will not run (no Anthropic calls) until you turn automation on in Settings.</span>'+
+    return '<div class="status attn"><b>Automation is off</b><span>The weekly plan draft and grocery list will not run until you turn automation on in Settings.</span>'+
       '<div class="row"><button type="button" class="btn small" data-tab="settings">Open Settings</button></div></div>';
   }
   const notesFor = id => S.notes.filter(n=>n.meal===id).sort((a,b)=>(a.at||"")<(b.at||"")?-1:1);
@@ -675,7 +677,7 @@ h2{font-size:1.15rem;font-weight:700}
     let h = automationHtml() + statusHtml("today");
     const tm = mealOn(t), tomorrow = mealOn(addDays(t,1));
     if(!ms.length){
-      h += '<div class="empty">No meal plan yet. Claude adds each weekly plan here, and it shows up for both of you.</div>';
+      h += '<div class="empty">No meal plan yet. Muse adds each weekly plan here, and it shows up for both of you.</div>';
     } else if(!tm && t>=ms[0].date && t<=ms[ms.length-1].date){
       const nx = ms.find(m=>m.date>t);
       h += '<div class="tonight"><span class="eyebrow">Night off</span><span class="meal-title">Nothing planned tonight</span><p>'+(nx?"Next up: "+esc(nx.title)+" on "+fmt(nx.date,{weekday:"long"})+".":"")+'</p></div>';
@@ -729,7 +731,18 @@ h2{font-size:1.15rem;font-weight:700}
     if(dbState==="none"){ $("planDyn").innerHTML = ""; return; }
     if(!S.loaded.meals){ $("planDyn").innerHTML = '<div class="empty">Loading the plan…</div>'; return; }
     let h = automationHtml() + statusHtml("plan");
-    if(!cur.length && !nx.length){ $("planDyn").innerHTML = h+'<div class="empty">No meal plan yet. Claude adds each weekly plan here.</div>'; return; }
+    if(!cur.length && !nx.length){ $("planDyn").innerHTML = h+'<div class="empty">No meal plan yet. Muse adds each weekly plan here.</div>'; return; }
+    // Add a household night: a named simple meal (taco night, frozen ribs
+    // reheat) on any night in the current or next plan - no recipe needed.
+    const nights = boxNights();
+    if(nights.length && !readOnly) h += '<div class="section"><details class="bulk" id="simpleWrap"><summary>Add a household night</summary>'+
+      '<p class="muted hint">A simple meal night with no recipe behind it — taco night, frozen ribs reheat, pizza night. It sits in the plan like any meal, but nothing goes on the grocery list for it (put anything you need in the details, or as a quick add).</p>'+
+      '<form class="sform" id="simpleForm" autocomplete="off">'+
+      '<label>Night<select id="simpleDate">'+nights.map(n=>'<option value="'+esc(n.date)+'">'+esc(fmt(n.date,{weekday:"short",month:"short",day:"numeric"}))+(n.col==="draft"?" · next plan":"")+' — '+(n.meal?esc(n.meal.title):"night off")+'</option>').join("")+'</select></label>'+
+      '<label>What\'s for dinner<input id="simpleTitle" type="text" required maxlength="120" placeholder="e.g. Taco night" list="simpleIdeas"><datalist id="simpleIdeas"><option value="Taco night"></option><option value="Frozen ribs reheat"></option><option value="Pizza night"></option><option value="Breakfast for dinner"></option><option value="Sandwich night"></option><option value="Soup from the freezer"></option></datalist></label>'+
+      '<label>Details<small>Optional — how it comes together.</small><input id="simpleDetails" type="text" maxlength="300" placeholder="e.g. Ribs from the freezer, 300°F for 25 minutes"></label>'+
+      '<label>Thaw<small>Optional — what to move to the fridge the night before.</small><input id="simpleThaw" type="text" maxlength="200" placeholder="e.g. the frozen ribs"></label>'+
+      '<div><button class="btn" type="submit">Add to the plan</button></div></form></details></div>';
     const clearBtn = '<div class="section"><button type="button" class="btn ghost small" data-act="clearPlan">Clear all meals</button></div>';
     if(cur.length) h += blockHtml(cur, nx.length?"This plan":"", t, !h);
     const cy = cycleDates();
@@ -741,7 +754,7 @@ h2{font-size:1.15rem;font-weight:700}
         (status()==="drafted"?'<p class="cycle">Tap a meal to see its recipe or replace it.</p>':'')+'</div>';
       h += blockHtml(nx, "Next plan", t, false);
     } else if(cy && status()==="active"){
-      h += '<div class="section"><div class="section-head"><h2>Next plan</h2></div><p class="cycle">Claude drafts it '+short(cy.draft)+', finalizes the grocery list '+short(cy.cart)+' for delivery '+short(cy.pickup)+', and the plan starts '+short(cy.start)+'.</p></div>';
+      h += '<div class="section"><div class="section-head"><h2>Next plan</h2></div><p class="cycle">Muse drafts it '+short(cy.draft)+', finalizes the grocery list '+short(cy.cart)+' for delivery '+short(cy.pickup)+', and the plan starts '+short(cy.start)+'.</p></div>';
     }
     $("planDyn").innerHTML = h + clearBtn;
   }
@@ -769,7 +782,7 @@ h2{font-size:1.15rem;font-weight:700}
       '<div><button type="button" class="btn small ghost" data-act="manualDraft"'+(draftBusy()?' disabled':'')+'>Manually fetch weekly recipes from recipe box</button></div>');
     h += step(2,hasStart,"Pick a start date",'<p class="muted">'+(hasStart ? 'The first plan starts on '+esc(fmt(S.settings.startDate,{weekday:"long",month:"long",day:"numeric"}))+'.' : 'Choose when planning begins in the settings below, then Save. If you skip this, the first plan starts tomorrow.')+'</p>');
     const planDayLabel = cap((S.settings && S.settings.planDay) || "wednesday"), deliveryDayLabel = cap((S.settings && S.settings.deliveryDay) || "thursday");
-    h += step(3,on,"Turn on automation",'<p class="muted">'+(on ? 'Automation is on. Claude drafts the plan every '+planDayLabel+'; groceries are delivered every '+deliveryDayLabel+' and cooking starts the day after. They only call Anthropic while this is on.' : 'Off by default so nothing runs (or costs anything) until you are ready.')+'</p>'+
+    h += step(3,on,"Turn on automation",'<p class="muted">'+(on ? 'Automation is on. Muse drafts the plan every '+planDayLabel+'; groceries are delivered every '+deliveryDayLabel+' and cooking starts the day after. Muse only runs while this is on.' : 'Off by default so nothing runs (or costs anything) until you are ready.')+'</p>'+
       '<div><button type="button" class="btn small'+(on?' ghost':'')+'" data-act="automation">'+(on?'Turn off automation':'Turn on automation')+'</button></div>');
     $("setupDyn").innerHTML = h;
   }
@@ -795,15 +808,22 @@ h2{font-size:1.15rem;font-weight:700}
     }, "Settings saved");
   }
 
+  // Automation runs through Muse (Merlin), not GitHub Actions + the Anthropic
+  // API: the board leaves a request here and Muse picks it up within a few
+  // minutes, runs the job locally, and the board updates live when it lands.
+  async function requestMuse(kind){
+    await db.doc("settings/museRequest").set({kind, status:"pending", at:new Date().toISOString()});
+  }
+
   async function startManualDraft(){
     if(!db || readOnly){ toast("You can view this plan but not change it."); return; }
     if(draftBusy()){ toast("Already pulling recipes."); return; }
     try{
       await db.doc("settings/planDraft").set({status:"requested", message:"", updatedAt:new Date().toISOString()});
-      await window.dinnerboard.startWorkflow("plan-draft");
-      toast("Pulling this week's recipes…");
+      await requestMuse("plan-draft");
+      toast("Pulling this week's recipes… Muse picks this up in the next few minutes.");
     }catch(e){
-      await db.doc("settings/planDraft").set({status:"error", message:"Couldn't start the pull. Check that the dispatch-workflow function is deployed (see the README).", updatedAt:new Date().toISOString()}).catch(()=>{});
+      await db.doc("settings/planDraft").set({status:"error", message:"Couldn't leave the request for Muse. Check your connection and try again.", updatedAt:new Date().toISOString()}).catch(()=>{});
       toast("Couldn't start the pull.");
     }
   }
@@ -815,11 +835,11 @@ h2{font-size:1.15rem;font-weight:700}
     const note = ($("replaceNote").value || "").trim();
     if(!(await save(()=>mref(m).update({swapOut:true, swapNote:note})))) return;
     try{
-      await window.dinnerboard.startWorkflow("replace-meal");
-      toast("Finding a replacement. It shows up here in a minute or two.");
+      await requestMuse("replace-meal");
+      toast("Finding a replacement. Muse picks this up in the next few minutes and it shows up here.");
     }catch(e){
       await mref(m).update({swapOut:false}).catch(()=>{});
-      toast("Couldn't start the replacement. Check that the dispatch function is up to date (see the README).");
+      toast("Couldn't start the replacement. Check your connection and try again.");
     }
   }
 
@@ -831,11 +851,11 @@ h2{font-size:1.15rem;font-weight:700}
     if(status()==="drafted"){ patch.status = "approved"; patch.approvedAt = new Date().toISOString(); }
     if(!(await save(()=>db.doc("plan/current").update(patch)))) return;
     try{
-      await window.dinnerboard.startWorkflow("grocery-list");
-      toast("Building your grocery list. It shows up here in a minute or two.");
+      await requestMuse("grocery-list");
+      toast("Building your grocery list. Muse picks this up in the next few minutes.");
     }catch(e){
       await db.doc("plan/current").update({statusNote:""}).catch(()=>{});
-      toast("Couldn't start the list. Check that the dispatch function is up to date (see the README).");
+      toast("Couldn't start the list. Check your connection and try again.");
     }
   }
 
@@ -1316,9 +1336,49 @@ h2{font-size:1.15rem;font-weight:700}
       : '<button type="button" class="btn small" data-act="swapout" data-id="'+esc(m.id)+'">Replace this meal</button>') : "";
     $("pushWrap").hidden = fixed;
     $("pushBtns").innerHTML = fixed ? "" : pushHtml(m,false);
-    const others = meals().filter(x=>x.id!==m.id && x.date>=today() && !proposed(x));
-    $("swapWrap").hidden = !others.length || fixed;
-    $("swapList").innerHTML = others.map(o=>'<button type="button" data-act="swap" data-a="'+esc(m.id)+'" data-b="'+esc(o.id)+'"><b>'+fmt(o.date,{weekday:"short",month:"short",day:"numeric"})+'</b>'+esc(o.title)+'</button>').join("");
+    // Move: any non-history meal from today on can be shifted - including
+    // draft meals (moving a proposed meal is how you arrange the week).
+    const canMove = m._col!=="history" && m.date>=today() && !readOnly;
+    const targets = canMove ? boxNights().filter(n=>n.col===m._col && n.date!==m.date) : [];
+    $("moveWrap").hidden = !canMove;
+    $("moveBtns").innerHTML = canMove ? '<button type="button" class="btn small ghost" data-act="shift" data-id="'+esc(m.id)+'" data-n="-1">← 1 day earlier</button><button type="button" class="btn small ghost" data-act="shift" data-id="'+esc(m.id)+'" data-n="1">1 day later →</button>' : "";
+    $("moveList").innerHTML = targets.map(n=>'<button type="button" data-act="moveTo" data-id="'+esc(m.id)+'" data-date="'+esc(n.date)+'"><b>'+fmt(n.date,{weekday:"short",month:"short",day:"numeric"})+(n.col==="draft"?" · next plan":"")+'</b>'+(n.meal ? esc(n.meal.title)+(n.meal.id===m.id?" (this meal)":" — trade places") : '<span class="muted">Night off — move here</span>')+'</button>').join("");
+  }
+
+  // Moves one meal to a new date. An occupied date means the two meals trade
+  // places; an empty date (a gap left by a push-back) is a plain move.
+  async function moveMealTo(m, date){
+    if(!m || date===m.date) return;
+    if(date<today()){ toast("Can't move a meal into the past."); return; }
+    const occ = meals().find(x=>x.date===date && x.id!==m.id);
+    if(occ && occ._col!==m._col){ toast("That night is in a different plan. Move it within its own plan instead."); return; }
+    const from = m.date;
+    const ok = await save(async()=>{
+      if(occ) await mref(occ).update({date: from});
+      await mref(m).update({date});
+    });
+    if(!ok) return;
+    closeSheet();
+    toast(m.title+" moved to "+fmt(date,{weekday:"long"})+(occ ? " — traded with "+occ.title+"." : "."));
+  }
+  async function shiftMeal(id, n){
+    const m = findMeal(id); if(!m) return;
+    await moveMealTo(m, addDays(m.date, n));
+  }
+
+  // A simple household night: a named meal with no recipe behind it (taco
+  // night, frozen ribs reheat, pizza night). Lives in the plan like any other
+  // meal, but the grocery list ignores it - details/thaw carry the how.
+  async function addSimpleNight(date, title, details, thaw){
+    const night = boxNights().find(n=>n.date===date);
+    if(!night){ toast("Pick a night in the current or next plan."); return; }
+    if(night.meal && !confirm("Replace "+night.meal.title+" on "+fmt(date,{weekday:"long"})+" with "+title+"?")) return;
+    const base = {};
+    if(night.meal) Object.keys(night.meal).forEach(k=>{ if(!["id","_col","from","swapNote","swapOut","recipe","sourceRecipeId","addedFrom"].includes(k)) base[k] = night.meal[k]; });
+    const meal = Object.assign(base, { date, kind:"simple", title, details: details || "", thaw: thaw || "", thawDone:false, rating:0, recipe:null });
+    const ref = night.meal ? db.doc(night.col+"/"+night.meal.id) : db.collection(night.col).doc();
+    if(!(await save(()=>ref.set(meal)))) return;
+    toast(title+" is on "+fmt(date,{weekday:"long"})+".");
   }
 
   function render(){
@@ -1378,6 +1438,8 @@ h2{font-size:1.15rem;font-weight:700}
     else if(act==="boxClose") closeBoxSheet();
     else if(act==="boxPlace") placeRecipe(b.dataset.date);
     else if(act==="boxDelete") deleteBoxRecipe();
+    else if(act==="shift"){ const m = findMeal(id); if(m) shiftMeal(id, +b.dataset.n); }
+    else if(act==="moveTo"){ const m = findMeal(id); if(m) moveMealTo(m, b.dataset.date); }
     else if(act==="impClose") closeImportPreview();
     else if(act==="impSavePlace") saveImport(true);
     else if(act==="awake") toggleAwake();
@@ -1463,6 +1525,16 @@ h2{font-size:1.15rem;font-weight:700}
   $("boxSearchForm").addEventListener("submit", e=>{ e.preventDefault(); runBoxSearch(); });
   $("boxQuery").addEventListener("input", ()=>{ clearTimeout(boxTimer); boxTimer = setTimeout(runBoxSearch, 350); });
   $("recipeForm").addEventListener("submit", addBoxRecipe);
+  // The household-night form is rendered inside the Plan tab's dynamic HTML,
+  // so its submit is handled by delegation.
+  document.addEventListener("submit", e=>{
+    if(e.target.id!=="simpleForm") return;
+    e.preventDefault();
+    if(!db || readOnly){ toast("You can view the plan but not change it."); return; }
+    const title = $("simpleTitle").value.trim();
+    if(!title){ toast("Name the night — e.g. Taco night."); return; }
+    addSimpleNight($("simpleDate").value, title, $("simpleDetails").value.trim(), $("simpleThaw").value.trim());
+  });
   $("importForm").addEventListener("submit", e=>{
     e.preventDefault();
     const val = $("importUrl").value.trim(); if(!val) return;

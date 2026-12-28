@@ -122,11 +122,11 @@ Staples (skip "have" items from the grocery list): ${JSON.stringify(staples)}
 Quick-add groceries already requested: ${JSON.stringify(grocery)}
 This week's grocery sale highlights (lean toward these proteins for cook nights when they fit the guidelines and recent history, but don't force a mismatch): ${saleSummary}
 
-For every "cook" night, set "protein" to one of chicken, beef, pork, turkey, lamb, fish, vegetarian - rotate these across the week per the guidelines (recipes themselves are picked separately from a fixed dataset, so do not write ingredients/steps for cook nights). For any "flex" night with a specific dish in mind, write a full "recipe" as shown below instead. "leftovers" nights need neither. Any meal using a frozen protein needs a "thaw" field describing what to move from freezer to fridge the night before.
+For every "cook" night, set "protein" to one of chicken, beef, pork, turkey, lamb, fish, vegetarian - rotate these across the week per the guidelines (recipes themselves are picked separately from a fixed dataset, so do not write ingredients/steps for cook nights). For any "flex" night with a specific dish in mind, write a full "recipe" as shown below instead. A "simple" night is a household staple that needs no recipe at all (taco night, frozen ribs reheat, pizza night): set "kind":"simple" and give it a "title" and a one-line "details" (and a "thaw" if something comes out of the freezer); use simple nights sparingly, at most one a week, and only when the requests or history suggest one. "leftovers" nights need neither. Any meal using a frozen protein needs a "thaw" field describing what to move from freezer to fridge the night before.
 
 Return JSON with exactly this shape:
 {
-  "meals": [{"date":"YYYY-MM-DD","kind":"cook|leftovers|flex","details":"","from":"","thaw":"","protein":"","recipe":null}],
+  "meals": [{"date":"YYYY-MM-DD","kind":"cook|leftovers|flex|simple","title":"","details":"","from":"","thaw":"","protein":"","recipe":null}],
   "summary": "1-2 sentences: what's new and what's returning",
   "prep": "Freeze on arrival: ... (only what will not be used within about 3 days)",
   "groceries": [{"section":"Proteins","items":[""]}]
@@ -156,6 +156,8 @@ Return JSON with exactly this shape:
         usedRecipeIds.push(r.sourceRecipeId);
       }
     }
+    if (meal.kind === "simple") { meal.title = meal.title || "Household night"; meal.recipe = null; }
+    if (meal.kind !== "cook" && meal.kind !== "simple") delete meal.title;
     delete meal.protein;
   }
 

@@ -6,3 +6,4 @@ node_modules/
 scripts/_tomthumb-storageState.json
 scripts/_debug*
 flyer.pdf
+.muse-queue/

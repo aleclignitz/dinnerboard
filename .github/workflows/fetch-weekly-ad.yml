@@ -18,10 +18,13 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       TOM_THUMB_ZIP: ${{ vars.TOM_THUMB_ZIP }}
       TOM_THUMB_STORE_ADDRESS: ${{ vars.TOM_THUMB_STORE_ADDRESS }}
       TOM_THUMB_STORAGE_STATE: ${{ secrets.TOM_THUMB_STORAGE_STATE }}
+      # No Anthropic anywhere in the ad fetch anymore: coupon cleanup is
+      # keyword-only (FLIPP_CLAUDE=0). The Playwright fallback, if Flipp
+      # fails, needs Muse and only completes under a local Muse run.
+      FLIPP_CLAUDE: "0"
       FLIPP_DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4

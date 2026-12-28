@@ -1,13 +1,11 @@
 name: Daily plan draft
 
 on:
-  schedule:
-    # 12:00 UTC ~= 7:00 AM America/Chicago (CDT). Runs every morning:
-    # scripts/plan-draft.mjs always checks whether a due draft should be
-    # promoted, and only starts a NEW draft on the board's configured plan day
-    # (Settings tab), so this single daily schedule works for any weekday.
-    - cron: "0 12 * * *"
-  # Also started by the board's "Manually fetch weekly recipes" button.
+  # RETIRED 2026-12-27: the weekly cycle now runs locally under Muse
+  # (Merlin), which answers the scripts' LLM calls itself - no Anthropic API
+  # (see docs/muse-automation.md). The schedule is removed so this can never
+  # run unattended; a manual dispatch fails fast at the first LLM call
+  # because no Muse is listening in GitHub Actions.
   workflow_dispatch: {}
 
 jobs:
@@ -17,7 +15,6 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       PLAN_TIME_ZONE: America/Chicago
       PLAN_DAY: ${{ vars.PLAN_DAY }}
       DELIVERY_DAY: ${{ vars.DELIVERY_DAY }}

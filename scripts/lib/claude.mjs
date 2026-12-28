@@ -1,6 +1,57 @@
-// Thin wrapper around the Claude Messages API. Check docs.anthropic.com for
-// the current model id before relying on this long-term.
-export async function askClaude({ system, prompt, maxTokens = 4000 }) {
+// LLM transport for the automation scripts.
+//
+// DINNERBOARD_LLM=muse (the default): no Anthropic API. Each "ask" is written
+// as a request file into a queue directory (.muse-queue/pending/) and the
+// script waits for Muse (Merlin) — the household's Muse agent — to answer it
+// with a response file (.muse-queue/responses/). Muse runs these scripts
+// locally and answers the queue as the jobs proceed; see
+// docs/muse-automation.md for the whole arrangement. This keeps every prompt
+// and all the deterministic logic in the scripts unchanged: only the model
+// behind askClaude changed, from a metered API call to the Muse subscription
+// the household already has.
+//
+// DINNERBOARD_LLM=anthropic: the original direct Claude Messages API path,
+// kept as an opt-in fallback. Requires ANTHROPIC_API_KEY. Never used by the
+// GitHub Actions workflows anymore (their schedules are retired); in CI the
+// muse provider fails fast instead of hanging, because no Muse is listening.
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "fs";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
+
+const PROVIDER = (process.env.DINNERBOARD_LLM || "muse").toLowerCase();
+const QUEUE_DIR = process.env.MUSE_QUEUE_DIR || join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".muse-queue");
+const QUEUE_TIMEOUT_MS = Number(process.env.MUSE_QUEUE_TIMEOUT_MS || 30 * 60 * 1000);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function askViaMuseQueue({ system, prompt, maxTokens = 4000 }) {
+  if (process.env.GITHUB_ACTIONS) {
+    throw new Error("DINNERBOARD_LLM=muse: no Muse is listening in GitHub Actions. These jobs run locally under Muse now (see docs/muse-automation.md).");
+  }
+  const pendingDir = join(QUEUE_DIR, "pending");
+  const responseDir = join(QUEUE_DIR, "responses");
+  mkdirSync(pendingDir, { recursive: true });
+  mkdirSync(responseDir, { recursive: true });
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const reqPath = join(pendingDir, `${id}.json`);
+  const resPath = join(responseDir, `${id}.json`);
+  writeFileSync(reqPath, JSON.stringify({ id, createdAt: new Date().toISOString(), system, prompt, maxTokens }, null, 2));
+  console.log(`[muse-queue] waiting for Muse to answer ${id} (queue: ${QUEUE_DIR})`);
+  const deadline = Date.now() + QUEUE_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (existsSync(resPath)) {
+      const res = JSON.parse(readFileSync(resPath, "utf-8"));
+      rmSync(resPath, { force: true });
+      rmSync(reqPath, { force: true });
+      if (res.error) throw new Error(`Muse queue answer failed: ${res.error}`);
+      return res.text || "";
+    }
+    await sleep(2000);
+  }
+  rmSync(reqPath, { force: true });
+  throw new Error(`Muse queue timed out after ${Math.round(QUEUE_TIMEOUT_MS / 60000)} minutes waiting for an answer to ${id}. Is Muse running this job?`);
+}
+
+async function askAnthropic({ system, prompt, maxTokens = 4000 }) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
   const res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -23,6 +74,10 @@ export async function askClaude({ system, prompt, maxTokens = 4000 }) {
     console.warn("Claude reply was cut off by max_tokens - response is likely truncated/incomplete.");
   }
   return json.content.map((block) => block.text || "").join("");
+}
+
+export async function askClaude(args) {
+  return PROVIDER === "anthropic" ? askAnthropic(args) : askViaMuseQueue(args);
 }
 
 // Claude sometimes wraps JSON replies in ```/```json fences despite being
