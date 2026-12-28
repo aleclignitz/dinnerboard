@@ -34,3 +34,19 @@ const proxySrc = readFileSync(root + "/tools/recipe-import/proxy-html.mjs", "utf
 writeFileSync(root + "/supabase/functions/import-recipe/proxy-html.js",
   "// GENERATED from tools/recipe-import/proxy-html.mjs by tools/recipe-import/build-board-parser.mjs - do not edit here.\n" + proxySrc);
 console.log("wrote supabase/functions/import-recipe/proxy-html.js");
+
+// Paprika import for the board: unzip + paprika mapping in one classic
+// script. The parser helpers come from window.RecipeImport (loaded first).
+const stripModule = (code) => code
+  .replace(/^import .*$/gm, "")
+  .replace(/^export async function /gm, "async function ")
+  .replace(/^export function /gm, "function ");
+const unzipSrc = readFileSync(root + "/tools/recipe-import/unzip.mjs", "utf-8");
+const paprikaSrc = readFileSync(root + "/tools/recipe-import/paprika.mjs", "utf-8");
+const paprikaBoard = "// GENERATED from tools/recipe-import/{unzip,paprika}.mjs by tools/recipe-import/build-board-parser.mjs - do not edit here.\n" +
+  "(function(){\n\"use strict\";\n" +
+  "const { parseServes, parseMinutesText, ovenTemp, classify, cleanText } = window.RecipeImport;\n" +
+  stripModule(unzipSrc) + "\n" + stripModule(paprikaSrc) +
+  "\nwindow.PaprikaImport = { parsePaprikaJson, extractPaprikaRecipes };\n})();\n";
+writeFileSync(root + "/docs/paprika-import.js", paprikaBoard);
+console.log("wrote docs/paprika-import.js");

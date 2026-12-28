@@ -13,6 +13,7 @@
 <script src="config.js"></script>
 <script src="supabase-adapter.js"></script>
 <script src="recipe-import.js"></script>
+<script src="paprika-import.js"></script>
 <style>
 /* Layout: one narrow phone column, tabbed by a bottom bar; meal details open in a bottom sheet. Palette: diner menu, tomato red and butter yellow on warm paper. Light only, by choice. */
 :root{
@@ -393,6 +394,12 @@ h2{font-size:1.15rem;font-weight:700}
         </form>
         <div class="row" style="margin-top:8px"><button type="button" class="btn small ghost" id="pasteBtn">Paste a link from the clipboard</button></div>
         <p class="muted hint" style="margin-top:10px"><b>NYT Cooking on Android:</b> bookmarklets don't run in Chrome for Android, so use a script-capable browser instead — Firefox for Android, Kiwi, or Lemur — with the free Tampermonkey or Violentmonkey add-on, and install <a href="dinnerboard-clip.user.js">DinnerBoard Clip</a> (tap the link inside that browser and the add-on offers to install it). Sign in to NYT in that browser once; after that, a <b>Clip to DinnerBoard</b> button appears right on NYT recipe pages, and one tap brings the recipe here — your sign-in never leaves your phone.</p>
+      </div>
+      <div style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
+        <div class="section-head"><h2 style="font-size:1.05rem">Import from Paprika</h2></div>
+        <p class="muted hint">In the Paprika app, open a recipe and use Share / Export — or export a whole collection — to get a <b>.paprikarecipes</b> file, then pick it here. A single recipe opens in the preview so you can check it first; several import together, skipping any already in your box. (Pasting a recipe's Paprika JSON into the link box above works too.)</p>
+        <div class="row"><label class="btn small" for="paprikaFile" style="cursor:pointer">Choose Paprika file…</label><input id="paprikaFile" type="file" accept=".paprikarecipes,.paprikarecipe,.json" multiple hidden></div>
+        <p class="muted hint" id="paprikaStatus" role="status"></p>
       </div>
     </div>
     <div class="section">
@@ -1340,9 +1347,37 @@ h2{font-size:1.15rem;font-weight:700}
       openImportPreview(window.RecipeImport.parseRecipeHtml(payload.html, payload.url || ""));
     } else toast("No recipe found on that page.");
   }
+  async function importPaprikaFiles(files){
+    const status = t => { $("paprikaStatus").textContent = t; };
+    if(!window.PaprikaImport){ status("Paprika import isn't loaded on this board yet."); return; }
+    status("Reading Paprika file…");
+    try{
+      let found = [];
+      for(const f of files){
+        const buf = new Uint8Array(await f.arrayBuffer());
+        found = found.concat(await window.PaprikaImport.extractPaprikaRecipes(buf));
+      }
+      if(!found.length){ status("No Paprika recipes found in that file."); return; }
+      if(found.length === 1){ status(""); openImportPreview(found[0]); return; }
+      let added = 0, skipped = 0;
+      for(const p of found){
+        let dup = false;
+        try{
+          const hits = await window.dinnerboard.searchRecipes(p.row.title, "", "");
+          dup = (hits || []).some(r => (p.row.url && r.url === p.row.url) || String(r.title || "").trim().toLowerCase() === p.row.title.toLowerCase());
+        }catch(e){ /* search unavailable — save anyway */ }
+        if(dup){ skipped++; continue; }
+        await window.dinnerboard.addRecipe(p.row); added++;
+      }
+      status("Imported " + added + " recipe" + (added === 1 ? "" : "s") + (skipped ? ", skipped " + skipped + " already in your box." : "."));
+      if(added){ toast("Imported " + added + " Paprika recipes"); refreshRecipeCount(); if(BX.searched) runBoxSearch(); }
+    }catch(err){ status((err && err.message) || "Couldn't read that Paprika file."); }
+  }
+
   function importPastedText(text){
     const t = String(text||"").trim();
     if(t.startsWith("dinnerboard-recipe:")){ try{ importPayload(JSON.parse(t.slice("dinnerboard-recipe:".length))); return true; }catch(e){ return false; } }
+    if(t.startsWith("{") && window.PaprikaImport){ try{ const p = window.PaprikaImport.parsePaprikaJson(JSON.parse(t)); if(p){ openImportPreview(p); return true; } }catch(e){ /* not Paprika JSON */ } }
     if(t.includes("application/ld+json") || t.includes("<html")){ if(window.RecipeImport){ openImportPreview(window.RecipeImport.parseRecipeHtml(t, "")); return true; } }
     return false;
   }
@@ -1729,6 +1764,7 @@ h2{font-size:1.15rem;font-weight:700}
   $("boxQuery").addEventListener("input", ()=>{ clearTimeout(boxTimer); boxTimer = setTimeout(runBoxSearch, 350); });
   $("recipeForm").addEventListener("submit", addBoxRecipe);
   $("featForm").addEventListener("submit", e=>{ e.preventDefault(); addFeatureRequest(); });
+  $("paprikaFile").addEventListener("change", e=>{ const files = [...e.target.files]; e.target.value = ""; if(files.length) importPaprikaFiles(files); });
   $("browseForm").addEventListener("submit", e=>{ e.preventDefault(); openBrowse($("browseInput").value); });
   $("browseClose").addEventListener("click", closeBrowse);
   $("browseBack").addEventListener("click", browseBackNav);

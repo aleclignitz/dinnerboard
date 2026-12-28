@@ -94,3 +94,60 @@ test("browse error page explains the block and names the URL", () => {
   assert.ok(out.includes("cooking.nytimes.com"));
   assert.ok(out.includes("HTTP 403"));
 });
+
+import { parsePaprikaJson, extractPaprikaRecipes } from "../tools/recipe-import/paprika.mjs";
+
+// Builds a stored-method (uncompressed) ZIP in memory — enough to exercise
+// the reader and Paprika's nested-archive shape without a zip dependency.
+function storedZip(entries) {
+  const enc = new TextEncoder();
+  const chunks = [], central = [];
+  let offset = 0;
+  const u16 = (v) => [v & 255, (v >> 8) & 255];
+  const u32 = (v) => [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255];
+  for (const [name, data] of entries) {
+    const nameB = enc.encode(name), dataB = typeof data === "string" ? enc.encode(data) : data;
+    const local = [...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(dataB.length), ...u32(dataB.length), ...u16(nameB.length), ...u16(0), ...nameB, ...dataB];
+    chunks.push(local);
+    central.push([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(dataB.length), ...u32(dataB.length), ...u16(nameB.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(offset), ...nameB]);
+    offset += local.length;
+  }
+  const cd = central.flat();
+  const eocd = [...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(entries.length), ...u16(entries.length), ...u32(cd.length), ...u32(offset), ...u16(0)];
+  return new Uint8Array([...chunks.flat(), ...cd, ...eocd]);
+}
+
+const PAPRIKA_JSON = JSON.stringify({
+  uid: "ABC-123", name: "Slow-Cooker Chicken Diavolo With Orzo",
+  ingredients: "2 pounds chicken thighs\n¾ cup orzo\n¼ cup heavy cream (optional)",
+  directions: "Combine everything in the slow cooker.\nCook on low for 5 hours.\n\nStir in the orzo and serve.",
+  description: "A pantry-friendly one-pot meal.", notes: "Leftovers keep 3 days.",
+  servings: "4 to 6 servings", source: "NYT Cooking",
+  source_url: "https://cooking.nytimes.com/recipes/769626473-slow-cooker-chicken-diavolo-with-orzo",
+  prep_time: "35 min", cook_time: "5 hr", total_time: "5 hr 35 min", rating: 5, categories: ["Dinner", "Slow Cooker"]
+});
+
+test("paprika: JSON maps onto a recipe-box row", () => {
+  const out = parsePaprikaJson(JSON.parse(PAPRIKA_JSON));
+  assert.ok(out, "parsed");
+  assert.equal(out.row.title, "Slow-Cooker Chicken Diavolo With Orzo");
+  assert.equal(out.row.source_uid, "paprika:ABC-123");
+  assert.equal(out.row.credit, "NYT Cooking");
+  assert.equal(out.row.serves, 4);
+  assert.equal(out.row.time_minutes, 335);
+  assert.equal(out.row.ingredients.length, 3);
+  assert.equal(out.row.steps.length, 3);
+  assert.equal(out.row.protein, "chicken");
+  assert.deepEqual(out.row.tags, ["Dinner", "Slow Cooker"]);
+  assert.equal(parsePaprikaJson({ name: "No ingredients here" }), null);
+});
+
+test("paprika: extracts recipes from a nested .paprikarecipes archive", async () => {
+  const inner = storedZip([["recipe.json", PAPRIKA_JSON]]);
+  const outer = storedZip([["Recipe.paprikarecipe", inner]]);
+  const found = await extractPaprikaRecipes(outer);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].row.title, "Slow-Cooker Chicken Diavolo With Orzo");
+  const bare = await extractPaprikaRecipes(new TextEncoder().encode(PAPRIKA_JSON));
+  assert.equal(bare.length, 1, "bare JSON also extracts");
+});
