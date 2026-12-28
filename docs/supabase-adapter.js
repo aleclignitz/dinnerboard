@@ -155,6 +155,21 @@
       var res = await client.from("recipes").delete().eq("id", id).eq("source", "manual");
       if (res.error) throw res.error;
     },
+    // Imports a recipe from a web page via the import-recipe edge function,
+    // which fetches and parses the page server-side. Returns
+    // {row, image, confidence, warnings}; throws an Error whose message is
+    // written for the user (including the bookmarklet fallback for sites
+    // that block the fetch).
+    importFromUrl: async function (url) {
+      var res = await client.functions.invoke("import-recipe", { body: { url: url } });
+      if (res.error) {
+        var msg = "";
+        try { var body = await res.error.context.json(); if (body && body.error) msg = body.error; } catch (e) { /* keep default */ }
+        throw new Error(msg || "Import isn't available right now. If this keeps happening, the import-recipe function may not be deployed yet — the DinnerBoard Clip bookmarklet still works.");
+      }
+      if (res.data && res.data.error) throw new Error(res.data.error);
+      return res.data;
+    },
     // Asks the dispatch-workflow edge function to start an allow-listed workflow.
     startWorkflow: async function (name) {
       var res = await client.functions.invoke("dispatch-workflow", { body: { workflow: name } });

@@ -10,7 +10,8 @@
     "fetch-flipp-ad": "node scripts/fetch-flipp-ad.mjs",
     "test": "node --test test/*.test.mjs",
     "capture-tomthumb-session": "node scripts/capture-tomthumb-session.mjs",
-    "load-recipes": "node scripts/load-recipes.mjs"
+    "load-recipes": "node scripts/load-recipes.mjs",
+    "dev-test-import": "node scripts/dev-test-import.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

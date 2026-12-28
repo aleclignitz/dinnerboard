@@ -82,9 +82,11 @@ docs/                       The board, served as-is by GitHub Pages (no build st
   index.html                  UI: markup, styles and script in one file
   config.js                   Supabase URL + publishable key
   supabase-adapter.js         Board <-> Supabase bridge, sign-in gate, realtime
+  recipe-import.js            GENERATED web-import parser for the board (see tools/recipe-import/)
 sql/schema.sql              `documents` + `recipes` tables, Row Level Security, realtime
 sql/migrations/             Schema changes to run after schema.sql, in name order (e.g. the Recipe Box)
 supabase/functions/dispatch-workflow/  Edge function the board uses to start allow-listed workflows
+supabase/functions/import-recipe/      Edge function that fetches + parses a recipe page for web imports
 scripts/                    One entry script per job (all run by GitHub Actions unless noted)
   fetch-flipp-ad.mjs          Primary ad source: Flipp JSON -> ads/current
   fetch-weekly-ad.mjs         Fallback ad source: Playwright scraper + Claude
@@ -95,6 +97,7 @@ scripts/                    One entry script per job (all run by GitHub Actions 
   load-recipes.mjs            Local: loads a recipe staging file (NYT or Paprika) into Supabase
   rebuild-grocery-list.mjs    Local recovery: rebuilds the list for the active plan
   dev-test-picker.mjs         Local smoke test for the recipe picker
+  dev-test-import.mjs         Local smoke test for the web recipe importer (fetch + parse, no writes)
 scripts/lib/                Shared logic, one owner per concern:
   supabaseClient.mjs          Document reads/writes (same path model as the board)
   settings.mjs                Board Settings > env var > default; the automation switch
@@ -106,6 +109,7 @@ scripts/lib/                Shared logic, one owner per concern:
   claude.mjs                  Claude Messages API wrapper + JSON parsing
 tools/import_recipes.py     Converts an nyt-cooking-parser sqlite export into staging JSON
 tools/import_paprika.py     Converts a Paprika .paprikarecipes export into staging JSON
+tools/recipe-import/        Web importer: parse-recipe.mjs (source of truth), the DinnerBoard Clip bookmarklet, and the generator for its board/edge-function copies
 test/                       Unit tests (Node's built-in runner, no network)
 .github/workflows/          Scheduled jobs, replace-meal, and Tests (runs on every push)
 ```
@@ -155,8 +159,9 @@ Staples and freezer items are managed on the Shopping tab; there is no need to i
 - **Search** every recipe (NYT Cooking, your Paprika recipes and recipes you've added) by name, ingredient, tag or cookbook; filter by where it came from. Every word you type must match somewhere. Your own recipes are listed first.
 - **Add to the plan:** open a recipe and pick a night, from tonight through the end of the next plan. That night's meal is replaced with the recipe (a night off becomes a cook night), and it shows a **Your pick** chip on the Plan tab. Picks in the next plan go on that plan's grocery list; if the list is already built, press **Rebuild list**. The current week's groceries are already bought, so add anything missing to the next order.
 - **Add a recipe by hand:** name and ingredients are required; link, kind of dish, main protein, servings, time, steps, notes and tags are optional. Main dishes can also be picked by the weekly planner. Recipes added here can be deleted from their recipe sheet; imported recipes can't be changed from the board.
+- **Import from the web (Paprika-style):** paste a recipe link into **Import from the web** at the top of the tab. The `import-recipe` Supabase Edge Function fetches the page server-side (recipe sites block browser fetches with CORS) and the shared parser (`tools/recipe-import/parse-recipe.mjs`) extracts the schema.org/Recipe data — title, ingredients, steps, time, servings, rating — falling back to microdata, then a best-guess scrape flagged as such. You always get an editable preview before anything is saved, with a duplicate check, and **Save & add to plan** drops the recipe straight onto a night. If a site blocks the server fetch (paywalls and bot walls do — NYT Cooking returns 403 to it), open the recipe in your browser and click the **DinnerBoard Clip** bookmarklet in the import section: it reads the recipe out of the page you're already viewing and hands it to the board. Imports save as `manual` recipes, so no migration is needed and the weekly planner treats them as your own recipes. Design notes: [docs/import-tool/DESIGN.md](docs/import-tool/DESIGN.md).
 
-Search and manual adds need [sql/migrations/2026-11-16-recipe-box.sql](sql/migrations/2026-11-16-recipe-box.sql).
+Search and manual adds need [sql/migrations/2026-11-16-recipe-box.sql](sql/migrations/2026-11-16-recipe-box.sql). Web imports by link also need the `import-recipe` edge function deployed (from a Supabase-logged-in machine: `npx supabase functions deploy import-recipe --no-verify-jwt --project-ref <ref>`); the bookmarklet works without it.
 ### Local commands
 
 ```

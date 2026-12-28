@@ -10,6 +10,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="supabase-adapter.js"></script>
+<script src="recipe-import.js"></script>
 <style>
 /* Layout: one narrow phone column, tabbed by a bottom bar; meal details open in a bottom sheet. Palette: diner menu, tomato red and butter yellow on warm paper. Light only, by choice. */
 :root{
@@ -360,6 +361,16 @@ h2{font-size:1.15rem;font-weight:700}
   <!-- RECIPE BOX -->
   <section class="view" id="v-box" hidden>
     <div class="section" style="margin-top:0">
+      <div class="section-head"><h2>Import from the web</h2></div>
+      <p class="muted hint">Paste a link to a recipe — NYT Cooking, a food blog, anywhere — and DinnerBoard pulls out the ingredients and steps for you to check before saving.</p>
+      <form class="addform" id="importForm" autocomplete="off">
+        <input id="importUrl" type="text" inputmode="url" placeholder="https://… recipe link" aria-label="Recipe page link">
+        <button class="btn" type="submit" id="importBtn">Import</button>
+      </form>
+      <p class="muted hint" id="importStatus" role="status"></p>
+      <p class="muted hint">If a site blocks the import (some paywalls do), open the recipe in your browser and use this bookmarklet on it — drag it to your bookmarks bar once: <a id="clipLink" href="#" onclick="return false">DinnerBoard Clip</a>. It reads the recipe out of the page you're already looking at and brings it here.</p>
+    </div>
+    <div class="section">
       <div class="section-head"><h2>Find a recipe</h2><span class="count" id="boxCount"></span></div>
       <p class="muted hint">Searches NYT Cooking, your Paprika recipes and recipes you've added, by name, ingredient, tag or cookbook. Tap a recipe to put it on a night in the plan.</p>
       <form class="addform" id="boxSearchForm" role="search" autocomplete="off">
@@ -513,6 +524,11 @@ h2{font-size:1.15rem;font-weight:700}
 <div class="sheet" id="boxSheet" role="dialog" aria-modal="true" aria-labelledby="boxTitle" hidden>
   <div class="grab"></div>
   <div id="boxSheetDyn"></div>
+</div>
+<div class="scrim" id="impScrim" hidden></div>
+<div class="sheet" id="impSheet" role="dialog" aria-modal="true" aria-labelledby="impTitle" hidden>
+  <div class="grab"></div>
+  <div id="impSheetDyn"></div>
 </div>
 <div class="scrim" id="copyScrim" hidden></div>
 <div class="sheet" id="copySheet" role="dialog" aria-modal="true" aria-labelledby="copyTitle" hidden>
@@ -1084,6 +1100,140 @@ h2{font-size:1.15rem;font-weight:700}
     }finally{ btn.disabled = false; }
   }
 
+  // ---------- Web import (Paprika-style clipping) ----------
+  // Three doors, one parser (window.RecipeImport, docs/recipe-import.js):
+  // paste a URL (fetched server-side by the import-recipe edge function),
+  // the DinnerBoard Clip bookmarklet (parses the page in your own tab, for
+  // sites that block the fetch), and pasting a clipped recipe payload.
+  const IMP = {row:null, image:null, confidence:"", warnings:[], busy:false};
+  const importStatus = msg => { const el = $("importStatus"); if(el) el.textContent = msg || ""; };
+
+  function openImportPreview(parsed){
+    if(!parsed || !parsed.row){ toast("No recipe found there."); return; }
+    IMP.row = parsed.row; IMP.image = parsed.image || null; IMP.confidence = parsed.confidence || ""; IMP.warnings = parsed.warnings || [];
+    $("impScrim").hidden = false; $("impSheet").hidden = false; renderImportPreview(); $("impSheet").scrollTop = 0;
+  }
+  function closeImportPreview(){ IMP.row = null; $("impScrim").hidden = true; $("impSheet").hidden = true; }
+
+  function renderImportPreview(){
+    const r = IMP.row; if(!r) return;
+    const conf = IMP.confidence==="high" ? '<span class="chip src">Structured recipe data ✓</span>'
+      : IMP.confidence==="medium" ? '<span class="chip src">Page microdata — check it over</span>'
+      : IMP.confidence==="low" ? '<span class="chip src">Best-guess scrape — check every field</span>' : "";
+    let h = '<div class="head"><div><span class="eyebrow">Import preview</span><div class="meal-title" id="impTitle">'+esc(r.title)+'</div></div>'+
+      '<button type="button" class="iconbtn" data-act="impClose" aria-label="Close">'+X+'</button></div>';
+    h += '<div class="stack" style="margin-top:10px">'+conf+
+      (r.url ? '<p class="muted" style="margin:0">From <a href="'+esc(r.url)+'" target="_blank" rel="noopener">'+esc(r.credit || r.url)+'</a></p>' : "")+
+      IMP.warnings.map(w=>'<p class="muted" style="margin:0">⚠ '+esc(w)+'</p>').join("")+'</div>';
+    h += '<form class="sform" id="impForm" autocomplete="off" style="margin-top:12px">'+
+      '<label>Name<input id="impTitleIn" type="text" required maxlength="200" value="'+esc(r.title)+'"></label>'+
+      '<div class="pair"><label>Kind of dish<select id="impCourse">'+
+        [["entree","Main dish"],["side","Side"],["other","Other"]].map(([v,t])=>'<option value="'+v+'"'+(r.course===v?" selected":"")+'>'+t+'</option>').join("")+'</select></label>'+
+      '<label>Main protein<select id="impProtein"><option value="">None or mixed</option>'+
+        ["chicken","beef","pork","turkey","lamb","fish","vegetarian"].map(p=>'<option value="'+p+'"'+(r.protein===p?" selected":"")+'>'+(p==="fish"?"Fish or seafood":cap(p))+'</option>').join("")+'</select></label></div>'+
+      '<div class="pair"><label>Serves<input id="impServes" type="number" min="1" max="50" step="1" value="'+(r.serves||"")+'"></label>'+
+      '<label>Total time, minutes<input id="impTime" type="number" min="1" max="1440" step="1" value="'+(r.time_minutes||"")+'"></label></div>'+
+      '<label>Ingredients<small>One per line.</small><textarea id="impIngredients" required rows="8">'+esc((r.ingredients||[]).join("\n"))+'</textarea></label>'+
+      '<label>Steps<small>One step per line.</small><textarea id="impSteps" rows="8">'+esc((r.steps||[]).join("\n"))+'</textarea></label>'+
+      '<label>Short description<small>Optional.</small><input id="impDesc" type="text" maxlength="300" value="'+esc(r.description||"")+'"></label>'+
+      '<label>Tags<small>Optional, separated by commas.</small><input id="impTags" type="text" value="'+esc((r.tags||[]).join(", "))+'"></label>'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" type="submit">Save to recipe box</button>'+
+      '<button class="btn ghost" type="button" data-act="impSavePlace">Save &amp; add to plan</button></div></form>';
+    $("impSheetDyn").innerHTML = h;
+    $("impForm").addEventListener("submit", e=>{ e.preventDefault(); saveImport(false); });
+  }
+
+  function collectImportRow(){
+    const v = id => $(id).value.trim();
+    const numOrNull = id => { const s = v(id); if(!s) return null; const x = Number(s); return Number.isInteger(x) && x>0 ? x : NaN; };
+    const serves = numOrNull("impServes"), time = numOrNull("impTime");
+    if(Number.isNaN(serves)){ toast("Serves should be a whole number."); return null; }
+    if(Number.isNaN(time)){ toast("Total time should be a whole number of minutes."); return null; }
+    const seen = new Set();
+    return Object.assign({}, IMP.row, {
+      title: v("impTitleIn"), course: $("impCourse").value, protein: $("impProtein").value || null,
+      serves, time_minutes: time, description: v("impDesc") || null,
+      ingredients: textLines(v("impIngredients")),
+      steps: textLines(v("impSteps")).map(s=>s.replace(/^(?:step\s*)?\d+\s*[.):]\s*/i,"")),
+      tags: v("impTags").split(",").map(x=>x.trim()).filter(x=>x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()))
+    });
+  }
+
+  async function saveImport(place){
+    if(!db || readOnly){ toast("You can view recipes but not add them."); return; }
+    const row = collectImportRow(); if(!row) return;
+    if(!row.title){ toast("Give the recipe a name."); return; }
+    if(!row.ingredients.length){ toast("Add at least one ingredient."); return; }
+    // Duplicate guard: same source link, or the exact same title already in the box.
+    try{
+      const found = await window.dinnerboard.searchRecipes(row.title, "", "");
+      const dup = found.find(x => (row.url && x.url===row.url) || String(x.title||"").trim().toLowerCase()===row.title.toLowerCase());
+      if(dup && !confirm("You already have “"+dup.title+"” in the recipe box. Save another copy anyway?")) return;
+    }catch(e){ /* search unavailable - saving anyway beats blocking */ }
+    try{
+      const saved = await window.dinnerboard.addRecipe(row);
+      closeImportPreview(); importStatus(""); refreshRecipeCount();
+      if(BX.searched) runBoxSearch();
+      if(place){ openBoxSheet(saved); }
+      else toast("Saved to the recipe box");
+    }catch(err){ toast("Couldn't save that recipe. Try again."); }
+  }
+
+  // A clipped payload from the bookmarklet: {v, kind, url, recipe} (JSON-LD
+  // object) or {v, kind, url, html} (page HTML when the page had no JSON-LD).
+  function importPayload(payload){
+    if(!payload || payload.kind!=="dinnerboard-recipe" || !window.RecipeImport){ toast("That clip didn't come through. Try the bookmarklet again."); return; }
+    if(payload.recipe){
+      const out = window.RecipeImport.normalizeJsonLdRecipe(payload.recipe, payload.url || "");
+      openImportPreview({row: out.row, image: out.image, confidence:"high", warnings:[]});
+    } else if(payload.html){
+      openImportPreview(window.RecipeImport.parseRecipeHtml(payload.html, payload.url || ""));
+    } else toast("No recipe found on that page.");
+  }
+  function importPastedText(text){
+    const t = String(text||"").trim();
+    if(t.startsWith("dinnerboard-recipe:")){ try{ importPayload(JSON.parse(t.slice("dinnerboard-recipe:".length))); return true; }catch(e){ return false; } }
+    if(t.includes("application/ld+json") || t.includes("<html")){ if(window.RecipeImport){ openImportPreview(window.RecipeImport.parseRecipeHtml(t, "")); return true; } }
+    return false;
+  }
+
+  async function runUrlImport(url){
+    if(IMP.busy) return;
+    if(!window.dinnerboard || !window.dinnerboard.importFromUrl){ importStatus("Import isn't wired up on this board yet — the DinnerBoard Clip bookmarklet still works."); return; }
+    IMP.busy = true; $("importBtn").disabled = true; importStatus("Fetching that recipe…");
+    try{
+      const parsed = await window.dinnerboard.importFromUrl(url);
+      importStatus("");
+      openImportPreview(parsed);
+    }catch(e){
+      importStatus((e && e.message) || "Couldn't import that link.");
+    }finally{ IMP.busy = false; $("importBtn").disabled = false; }
+  }
+
+  // Bookmarklet (kept in sync with tools/recipe-import/bookmarklet.js):
+  // installed by dragging the link in the import section to the bookmarks bar.
+  function installClipLink(){
+    const el = $("clipLink"); if(!el) return;
+    const code = "javascript:(function(){var find=function(n){if(!n||typeof n!=='object')return null;if(Array.isArray(n)){for(var i=0;i<n.length;i++){var r=find(n[i]);if(r)return r}return null}var t=[].concat(n['@type']||[]).map(function(x){return String(x).toLowerCase()});if(t.indexOf('recipe')>=0)return n;var ks=['@graph','mainEntity','itemListElement'];for(var j=0;j<ks.length;j++){var r2=find(n[ks[j]]);if(r2)return r2}return null};var recipe=null;var ss=document.querySelectorAll('script[type=\"application/ld+json\"]');for(var i=0;i<ss.length;i++){try{recipe=find(JSON.parse(ss[i].textContent))}catch(e){}if(recipe)break}var payload=JSON.stringify({v:1,kind:'dinnerboard-recipe',url:location.href,recipe:recipe||undefined,html:recipe?undefined:document.documentElement.outerHTML.slice(0,400000)});var enc=btoa(unescape(encodeURIComponent(payload))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');var B='https://aleclignitz.github.io/dinnerboard/#box-import';if(enc.length<6000){location.href=B+'='+enc;return}var done=function(){alert('Recipe copied - DinnerBoard is open, paste into the link box and it will import.');window.open(B,'_blank')};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText('dinnerboard-recipe:'+payload).then(done,done)}else{prompt('Copy this, then paste it into DinnerBoard:','dinnerboard-recipe:'+payload);window.open(B,'_blank')}})()";
+    el.setAttribute("href", code);
+  }
+
+  // Handles #box-import=<base64url payload> (bookmarklet, small recipes) and
+  // a bare #box-import (bookmarklet clipboard mode: user pastes next).
+  function handleImportHash(){
+    const h = location.hash || "";
+    if(!h.startsWith("#box-import")) return;
+    setTab("box");
+    const eq = h.indexOf("=");
+    if(eq < 0){ importStatus("Recipe copied — paste it into the link box above (Ctrl/Cmd+V) and it will import."); const i = $("importUrl"); if(i) i.focus(); return; }
+    try{
+      const b64 = h.slice(eq+1).replace(/-/g,"+").replace(/_/g,"/");
+      const payload = JSON.parse(decodeURIComponent(escape(atob(b64))));
+      history.replaceState(null, "", location.pathname + location.search + "#box");
+      importPayload(payload);
+    }catch(e){ importStatus("That clip didn't come through. Try the bookmarklet again."); }
+  }
+
   function recipeHtml(m){
     const r = m.recipe; if(!r) return "";
     const fx = [r.serves?"Serves "+r.serves:"", typeof r.time==="number" ? r.time+" min" : (r.time||""), r.oven?"Oven "+r.oven:""].filter(Boolean);
@@ -1217,6 +1367,7 @@ h2{font-size:1.15rem;font-weight:700}
     const tb = e.target.closest("[data-tab]"); if(tb){ if(boxRecipe) closeBoxSheet(); setTab(tb.dataset.tab); return; }
     if(e.target.id==="scrim"){ closeSheet(); return; }
     if(e.target.id==="boxScrim"){ closeBoxSheet(); return; }
+    if(e.target.id==="impScrim"){ closeImportPreview(); return; }
     if(e.target.id==="copyScrim"){ $("copyScrim").hidden = true; $("copySheet").hidden = true; return; }
     const b = e.target.closest("[data-act]"); if(!b) return;
     const id = b.dataset.id, act = b.dataset.act;
@@ -1227,6 +1378,8 @@ h2{font-size:1.15rem;font-weight:700}
     else if(act==="boxClose") closeBoxSheet();
     else if(act==="boxPlace") placeRecipe(b.dataset.date);
     else if(act==="boxDelete") deleteBoxRecipe();
+    else if(act==="impClose") closeImportPreview();
+    else if(act==="impSavePlace") saveImport(true);
     else if(act==="awake") toggleAwake();
     else if(act==="fullscreen") toggleFullscreen();
     else if(act==="automation"){
@@ -1274,7 +1427,7 @@ h2{font-size:1.15rem;font-weight:700}
     }
     else if(act==="delIdea") save(()=>db.doc("ideas/"+id).delete());
   });
-  document.addEventListener("keydown", e=>{ if(e.key==="Escape"){ if(boxRecipe) closeBoxSheet(); else if(openId) closeSheet(); } });
+  document.addEventListener("keydown", e=>{ if(e.key==="Escape"){ if(IMP.row) closeImportPreview(); else if(boxRecipe) closeBoxSheet(); else if(openId) closeSheet(); } });
 
   // Wires a one-box add form: saves the trimmed text, then clears the box.
   const onAdd = (form, input, add, ok) => form.addEventListener("submit", async e=>{
@@ -1310,11 +1463,24 @@ h2{font-size:1.15rem;font-weight:700}
   $("boxSearchForm").addEventListener("submit", e=>{ e.preventDefault(); runBoxSearch(); });
   $("boxQuery").addEventListener("input", ()=>{ clearTimeout(boxTimer); boxTimer = setTimeout(runBoxSearch, 350); });
   $("recipeForm").addEventListener("submit", addBoxRecipe);
+  $("importForm").addEventListener("submit", e=>{
+    e.preventDefault();
+    const val = $("importUrl").value.trim(); if(!val) return;
+    if(importPastedText(val)){ $("importUrl").value = ""; return; }
+    if(/^https?:\/\/\S+$/i.test(val)){ runUrlImport(val); return; }
+    importStatus("Paste a recipe link (starting https://) — or a clipped recipe from the DinnerBoard Clip bookmarklet.");
+  });
+  $("importUrl").addEventListener("paste", e=>{
+    const text = (e.clipboardData || window.clipboardData).getData("text") || "";
+    if(text.startsWith("dinnerboard-recipe:") || text.includes("application/ld+json")){ e.preventDefault(); if(importPastedText(text)) $("importUrl").value = ""; }
+  });
+  installClipLink();
 
   // #feedback is the old name for what's now in Settings.
   const h0 = (location.hash||"").slice(1).replace(/^feedback$/, "settings");
   setTab(TABS.includes(h0) ? h0 : "today");
   render();
+  handleImportHash();
 
   // Re-render at midnight so "tonight" rolls over on a wall display.
   setInterval(()=>{ const k = today(); if(k!==render.lastDay){ render.lastDay = k; render(); } }, 60000);
